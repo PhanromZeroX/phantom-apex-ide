@@ -1,0 +1,31 @@
+{
+  "name": "Phantom Apex City IDE",
+  "image": "mcr.microsoft.com/devcontainers/universal:2",
+  "features": {
+    "ghcr.io/devcontainers/features/powershell:1": {},
+    "ghcr.io/devcontainers/features/python:1": {
+      "version": "3.12"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "PowerShell",
+        "terminal.integrated.profiles.linux": {
+          "PowerShell": {
+            "path": "/usr/bin/pwsh"
+          },
+          "bash": {
+            "path": "/bin/bash"
+          }
+        }
+      },
+      "extensions": [
+        "ms-python.python",
+        "ms-vscode.powershell"
+      ]
+    }
+  },
+  "postCreateCommand": "pwsh --version && python3 --version && git --version",
+  "remoteUser": "codespace"
+}
