@@ -1,8 +1,9 @@
-# Phantom Apex City IDE — code-server + PowerShell, tuned for Render free (512MB)
-# Tools kept: full VS Code workbench, PowerShell (default terminal), Python3+venv,
-# git, ripgrep, jq, curl/wget. Speed comes from cutting background work
-# (telemetry, update checks, extension auto-update, file-watcher/search noise),
-# NOT from removing features.
+# Phantom Apex City IDE — code-server + PowerShell, Render free (512MB)
+# Owner ruling: NO feature cutting. Telemetry, update checks, extensions,
+# file watcher, search — all stay enabled/default. Speed only from:
+# heap sizing for 512MB, lean image layers, $PORT correctness, healthcheck.
+# Tools: full VS Code workbench, PowerShell (default terminal), Python3+venv,
+# git, ripgrep, jq, curl/wget.
 FROM codercom/code-server:latest
 USER root
 
@@ -19,12 +20,11 @@ RUN apt-get update \
  && ln -sf /opt/microsoft/powershell/7/pwsh /usr/local/bin/pwsh \
  && rm -rf /tmp/pwsh.tar.gz /var/lib/apt/lists/* /root/.cache
 
-# 512MB tuning: cap V8 heap so GC runs before OOM-kill, limit glibc arenas,
-# no telemetry/update phone-home, invariant globalization keeps pwsh lean.
+# 512MB sizing only (no capability removed): cap V8 heap so GC runs before
+# OOM-kill, limit glibc arenas, invariant globalization keeps pwsh lean.
 ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
     NODE_OPTIONS=--max-old-space-size=320 \
-    MALLOC_ARENA_MAX=2 \
-    CODE_SERVER_DISABLE_TELEMETRY=1
+    MALLOC_ARENA_MAX=2
 
 USER coder
 RUN mkdir -p /home/coder/.local/share/code-server/User /home/coder/workspace/phantom-apex-city \
@@ -34,32 +34,7 @@ RUN mkdir -p /home/coder/.local/share/code-server/User /home/coder/workspace/pha
   "terminal.integrated.profiles.linux": {
     "PowerShell": { "path": "/usr/local/bin/pwsh" },
     "bash": { "path": "/bin/bash" }
-  },
-  "terminal.integrated.gpuAcceleration": "off",
-  "telemetry.telemetryLevel": "off",
-  "update.mode": "none",
-  "extensions.autoUpdate": false,
-  "extensions.autoCheckUpdates": false,
-  "security.workspace.trust.enabled": false,
-  "workbench.startupEditor": "none",
-  "workbench.reduceMotion": "on",
-  "editor.smoothScrolling": false,
-  "editor.cursorSmoothCaretAnimation": "off",
-  "files.watcherExclude": {
-    "**/.git/objects/**": true,
-    "**/.git/subtree-cache/**": true,
-    "**/node_modules/**": true,
-    "**/__pycache__/**": true,
-    "**/.venv/**": true
-  },
-  "search.exclude": {
-    "**/node_modules": true,
-    "**/__pycache__": true,
-    "**/.venv": true
-  },
-  "search.followSymlinks": false,
-  "git.autofetch": false,
-  "git.openRepositoryInParentFolders": "never"
+  }
 }
 JSON
 RUN printf '%s\n' '# Phantom Apex City IDE' '' 'Citizen IDE space. Terminal defaults to PowerShell.' \
@@ -70,4 +45,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS "http://127.0.0.1:${PORT:-8080}/login" >/dev/null || exit 1
 
 # Render injects $PORT; 8080 fallback for local runs.
-CMD ["sh","-c","exec code-server --bind-addr 0.0.0.0:${PORT:-8080} --auth password --disable-telemetry --disable-update-check /home/coder/workspace"]
+CMD ["sh","-c","exec code-server --bind-addr 0.0.0.0:${PORT:-8080} --auth password /home/coder/workspace"]
