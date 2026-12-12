@@ -1,0 +1,11 @@
+{
+  "terminal.integrated.defaultProfile.linux": "PowerShell",
+  "terminal.integrated.profiles.linux": {
+    "PowerShell": {
+      "path": "/usr/bin/pwsh"
+    },
+    "bash": {
+      "path": "/bin/bash"
+    }
+  }
+}
