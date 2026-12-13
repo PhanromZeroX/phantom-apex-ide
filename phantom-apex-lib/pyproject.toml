@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phantom-apex"
+version = "1.0.0"
+description = "Phantom Apex City displays in your code output — Kaream's installable library over the Apex OS city modules"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Private — Kaream's project" }
+authors = [{ name = "Kaream (Phantom_Zero613)" }]
+dependencies = []
+
+[project.scripts]
+phantom-apex = "phantom_apex.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

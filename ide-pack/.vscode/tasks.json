@@ -1,0 +1,97 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "city: status (central)",
+      "type": "shell",
+      "command": "python3",
+      "args": [
+        "${workspaceFolder}/level6/city/apex_cli.py",
+        "status"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "city: left (citizens)",
+      "type": "shell",
+      "command": "python3",
+      "args": [
+        "${workspaceFolder}/level6/city/apex_cli.py",
+        "left"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "city: right (network & systems)",
+      "type": "shell",
+      "command": "python3",
+      "args": [
+        "${workspaceFolder}/level6/city/apex_cli.py",
+        "right"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "city: ghost what-if",
+      "type": "shell",
+      "command": "python3",
+      "args": [
+        "${workspaceFolder}/level6/city/apex_cli.py",
+        "ghost"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "city: workspace spotlight",
+      "type": "shell",
+      "command": "python3",
+      "args": [
+        "${workspaceFolder}/level6/city/apex_cli.py",
+        "workspace"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "city: delta verify",
+      "type": "shell",
+      "command": "python3",
+      "args": [
+        "${workspaceFolder}/level6/city/apex_cli.py",
+        "delta"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "city: run apex tests",
+      "type": "shell",
+      "command": "bash",
+      "args": [
+        "-c",
+        "cd ${workspaceFolder}/level6/city && for t in test_apex_*.py; do python3 $t || exit 1; done"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "city: ghost_factory ticket",
+      "type": "shell",
+      "command": "python3",
+      "args": [
+        "${workspaceFolder}/level6/city/apex_cli.py",
+        "ticket",
+        "--tool",
+        "ghost_factory",
+        "--payer",
+        "checker",
+        "--worker",
+        "phantom",
+        "--price",
+        "10"
+      ],
+      "problemMatcher": []
+    }
+  ]
+}

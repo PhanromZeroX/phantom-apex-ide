@@ -1,0 +1,12 @@
+{
+  "terminal.integrated.defaultProfile.linux": "PowerShell",
+  "terminal.integrated.profiles.linux": {
+    "PowerShell": {"path": "pwsh", "args": ["-NoLogo"]},
+    "bash": {"path": "bash", "args": ["-l"]}
+  },
+  "terminal.integrated.env.linux": {
+    "APEX_OS_STATE": "${workspaceFolder}/level6/city/apex_state.json"
+  },
+  "editor.tabSize": 4,
+  "files.eol": "\n"
+}

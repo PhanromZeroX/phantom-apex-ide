@@ -1,0 +1,48 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "apex: install phantom_apex library",
+      "type": "shell",
+      "command": "python3",
+      "args": [
+        "-m",
+        "pip",
+        "install",
+        "./phantom-apex-lib"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "city: status (central)",
+      "type": "shell",
+      "command": "phantom-apex",
+      "args": [
+        "status"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "city: left (citizens)",
+      "type": "shell",
+      "command": "phantom-apex",
+      "args": [
+        "left"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "city: right (network & systems)",
+      "type": "shell",
+      "command": "phantom-apex",
+      "args": [
+        "right"
+      ],
+      "problemMatcher": []
+    }
+  ]
+}

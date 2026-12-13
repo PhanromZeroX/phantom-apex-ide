@@ -1,0 +1,374 @@
+{
+  "about": "Phantom City tool registry. Every tool Phantom (or an amigo) may use is registered here with its purpose and allowance. The hub only runs registered tools; anything unregistered is denied by default. API keys are NEVER stored here or in code: each API tool names the runtime variable its key arrives in, injected at run time from the Secure Vault.",
+  "citizens": {
+    "about": "Citizen permission profiles (Flagship 1, Installment 5). Only Phantom faces outward (owner_channel). Amigos arrive in Phase 2; their profiles are registered now so the router, scheduler, and ledger already know their names. senior: the citizen's role carries tier-2 job access (the mayor; the Checker as proctor/auditor). Everyone else reaches tier 2 only through Standing (districts.py).",
+    "list": [
+      {
+        "districts": [
+          "gate_plaza",
+          "library",
+          "workshop",
+          "schoolhouse",
+          "market",
+          "ledger_hall",
+          "dormitory"
+        ],
+        "home_district": "gate_plaza",
+        "id": "phantom",
+        "name": "Phantom",
+        "owner_channel": true,
+        "senior": true
+      },
+      {
+        "districts": [
+          "ledger_hall",
+          "library",
+          "dormitory"
+        ],
+        "home_district": "ledger_hall",
+        "id": "memory_keeper",
+        "name": "Memory Keeper",
+        "owner_channel": false,
+        "senior": false
+      },
+      {
+        "districts": [
+          "library",
+          "dormitory"
+        ],
+        "home_district": "library",
+        "id": "librarian",
+        "name": "Librarian",
+        "owner_channel": false,
+        "senior": false
+      },
+      {
+        "districts": [
+          "schoolhouse",
+          "ledger_hall",
+          "workshop"
+        ],
+        "home_district": "schoolhouse",
+        "id": "checker",
+        "name": "Checker",
+        "owner_channel": false,
+        "senior": true
+      },
+      {
+        "districts": [
+          "gate_plaza",
+          "workshop",
+          "dormitory"
+        ],
+        "home_district": "gate_plaza",
+        "id": "fetcher",
+        "name": "Fetcher/Runner",
+        "owner_channel": false,
+        "senior": false
+      },
+      {
+        "districts": [
+          "gate_plaza",
+          "ledger_hall",
+          "dormitory"
+        ],
+        "home_district": "gate_plaza",
+        "id": "scheduler_hand",
+        "name": "Scheduler's Hand",
+        "owner_channel": false,
+        "senior": false
+      },
+      {
+        "districts": [
+          "schoolhouse",
+          "dormitory"
+        ],
+        "home_district": "schoolhouse",
+        "id": "practice_partner",
+        "name": "Practice Partner",
+        "owner_channel": false,
+        "senior": false
+      }
+    ]
+  },
+  "city": {
+    "home_place": {
+      "country": "United States",
+      "lat": 30.41159,
+      "lon": -88.53446,
+      "name": "Moss Point",
+      "note": "The owner's home place. The result-voice (resultvoice.py) reads it from here \u2014 this is the ONE source \u2014 and marks a matching candidate '(your home)' in an ambiguity render, so Phantom can prefer it.",
+      "region": "Mississippi"
+    }
+  },
+  "districts": {
+    "about": "The Seven Districts (Flagship 1, Installment 5): routing contexts, not scenery. A district is a bundle of allowed tools, note shelves, and job classes; districts.py loads this section and the hub's router enforces it. Prices are owner law (districts.PRICE_LIST in districts.py).",
+    "list": [
+      {
+        "id": "gate_plaza",
+        "job_classes": [
+          "fetch",
+          "search"
+        ],
+        "name": "The Gate & Plaza",
+        "purpose": "The only border with the outside: owner arrivals, web/world arrivals, the job board.",
+        "shelves": [
+          "job board",
+          "public notices"
+        ],
+        "tools": [
+          "tavily_search",
+          "firecrawl_fetch"
+        ]
+      },
+      {
+        "id": "library",
+        "job_classes": [
+          "lookup",
+          "file_note",
+          "recall"
+        ],
+        "name": "The Library",
+        "purpose": "Long-term knowledge: graded note library, recipe cookbook, claim archive.",
+        "shelves": [
+          "note shelf",
+          "recipe cookbook",
+          "claim archive"
+        ],
+        "tools": [
+          "read_note",
+          "list_notes",
+          "read_text_file",
+          "list_files",
+          "wiki_lookup",
+          "define_word",
+          "translate_text",
+          "neon_query"
+        ]
+      },
+      {
+        "id": "workshop",
+        "job_classes": [
+          "calculate",
+          "diagnostics",
+          "multi_tool"
+        ],
+        "name": "The Workshop",
+        "purpose": "Doing things with tools: calculation, files, scraping jobs, diagnostics runs.",
+        "shelves": [
+          "workbench"
+        ],
+        "tools": [
+          "calculate",
+          "list_files",
+          "read_text_file",
+          "run_diagnostics",
+          "upstash_scratch",
+          "neon_query"
+        ]
+      },
+      {
+        "id": "schoolhouse",
+        "job_classes": [
+          "practice",
+          "exam"
+        ],
+        "name": "The Schoolhouse",
+        "purpose": "Practice and exams. The rehearsal stage and the exam runner are hub machinery, so this district registers no tools of its own.",
+        "shelves": [
+          "lesson shelves",
+          "sealed exam bank (hub-only)"
+        ],
+        "tools": []
+      },
+      {
+        "id": "market",
+        "job_classes": [
+          "micro_job"
+        ],
+        "name": "The Market",
+        "purpose": "Internal exchange: help-for-hire micro-jobs. The board and escrow are hub machinery, so this district registers no tools of its own.",
+        "shelves": [
+          "market stalls"
+        ],
+        "tools": []
+      },
+      {
+        "id": "ledger_hall",
+        "job_classes": [
+          "ledger_work",
+          "clinic"
+        ],
+        "name": "Ledger Hall & Clinic",
+        "purpose": "Money, health, and repair: the Sparks bank, the mistake ledger, diagnostics, repair tickets.",
+        "shelves": [
+          "sparks ledger",
+          "mistake ledger",
+          "clinic tickets"
+        ],
+        "tools": [
+          "run_diagnostics"
+        ]
+      },
+      {
+        "id": "dormitory",
+        "job_classes": [
+          "rest",
+          "commons"
+        ],
+        "name": "The Dormitory & Commons",
+        "purpose": "Rest, idle, and social life: per-citizen note space and the commons table. No jobs are accepted while resting.",
+        "shelves": [
+          "per-citizen dorm shelves",
+          "commons cards"
+        ],
+        "tools": [
+          "remember_note",
+          "read_note",
+          "list_notes"
+        ]
+      }
+    ]
+  },
+  "tools": [
+    {
+      "allowance": "unlimited",
+      "kind": "builtin",
+      "name": "get_time",
+      "purpose": "Tell the current time in 12-hour AM/PM. Defaults to Mississippi time (America/Chicago); a call may name another place or timezone and get that place's time.",
+      "status": "live"
+    },
+    {
+      "allowance": "unlimited",
+      "kind": "builtin",
+      "name": "get_date",
+      "purpose": "Tell the current date.",
+      "status": "live"
+    },
+    {
+      "allowance": "arithmetic expressions only",
+      "kind": "builtin",
+      "name": "calculate",
+      "purpose": "Do arithmetic exactly.",
+      "status": "live"
+    },
+    {
+      "allowance": "sandbox directory only",
+      "kind": "builtin",
+      "name": "list_files",
+      "purpose": "List files inside the sandbox \u2014 the Land Registry's dated census: every entry numbered with a hub-written descriptor and a NEW / CHANGED / GONE / SAME stamp against the previous survey, so files are referred to by number (file #n), never by retyped path.",
+      "status": "live"
+    },
+    {
+      "allowance": "sandbox directory only",
+      "kind": "builtin",
+      "name": "read_text_file",
+      "purpose": "Read a text file inside the sandbox; a Land Registry reference ('file #4') from the latest survey resolves to its path at read time.",
+      "status": "live"
+    },
+    {
+      "allowance": "phantom shelf via the memory system",
+      "kind": "builtin",
+      "name": "remember_note",
+      "purpose": "Save a note to Phantom's memory shelves, filed through the Notary's Desk: a conflicting claim supersedes the old note in the index (never silently overwrites), and the call returns the filing receipt.",
+      "status": "live"
+    },
+    {
+      "allowance": "phantom shelf via the memory system",
+      "kind": "builtin",
+      "name": "read_note",
+      "purpose": "Read a note back from memory through the Verification Window: the note wrapped with its currency status (CURRENT / SUPERSEDED BY #id / NO SOURCE RECEIPT), its answer stamp, and the claim re-check.",
+      "status": "live"
+    },
+    {
+      "allowance": "phantom shelf via the memory system",
+      "kind": "builtin",
+      "name": "list_notes",
+      "purpose": "List the notes on Phantom's memory shelf as the Card Catalogue: one row per subject with counts and freshness; with a topic, the hub computes the verdict (I have a current note / I only have an old note / I have no note) and offers a gap ticket when there is no note.",
+      "status": "live"
+    },
+    {
+      "allowance": "self-inspection only; reads Phantom's own systems, changes nothing",
+      "kind": "builtin",
+      "name": "run_diagnostics",
+      "purpose": "Run Phantom's self-diagnostics suite \u2014 the Night Inspector's Round: tokenizer, checkpoint integrity, memory system, Data Gate, router shape, and registry integrity checks, with failures fingerprinted into NEW / RECURRING / REGRESSION issues and ALL CLEAR issued only on a complete round.",
+      "status": "live"
+    },
+    {
+      "allowance": "1000 credits/month, search only",
+      "key_var": "PHANTOM_TAVILY_KEY",
+      "kind": "api",
+      "name": "tavily_search",
+      "purpose": "Search the web (Tavily).",
+      "status": "live"
+    },
+    {
+      "allowance": "phantom-memory project only",
+      "conn_var": "PHANTOM_NEON_CONN",
+      "key_var": "PHANTOM_NEON_KEY",
+      "kind": "api",
+      "name": "neon_query",
+      "note": "Live SQL uses the runtime variable PHANTOM_NEON_CONN (the phantom-memory connection string, held in the Secure Vault, never in files). key_var PHANTOM_NEON_KEY is the org management API key, kept for project management only; it cannot run queries.",
+      "purpose": "Query Phantom's long-term database (Neon project phantom-memory) through the Guild Cookbook: Phantom names a versioned recipe and fills its slots; the hub cooks. Raw SQL is refused \u2014 recipes are promoted draft -> trusted on logged successes and demoted or rolled back on failures.",
+      "status": "live"
+    },
+    {
+      "allowance": "phantom-scratchpad database only",
+      "key_var": "PHANTOM_UPSTASH_TOKEN",
+      "kind": "api",
+      "name": "upstash_scratch",
+      "purpose": "Read/write Phantom's short-term scratchpad (Upstash Redis phantom-scratchpad).",
+      "status": "live"
+    },
+    {
+      "allowance": "1000 credits/month, fetch only",
+      "key_var": "PHANTOM_FIRECRAWL_KEY",
+      "kind": "api",
+      "name": "firecrawl_fetch",
+      "purpose": "Fetch web pages as clean text (Firecrawl).",
+      "status": "live"
+    },
+    {
+      "allowance": "free public endpoint, no key; 5000 chars/day shared quota, 500 bytes per call",
+      "kind": "api",
+      "name": "translate_text",
+      "purpose": "Translate text between languages (MyMemory public endpoint). Args: text, source (default auto), target (default en).",
+      "status": "live"
+    },
+    {
+      "allowance": "free public API, no key; forecasts reach 16 days ahead",
+      "kind": "api",
+      "name": "get_weather",
+      "purpose": "Get a place's weather forecast (Open-Meteo), pre-packaged by the Weather Observatory: current conditions in words, today's and tomorrow's summaries, and the forecast stamp. Args: place, or lat + lon.",
+      "status": "live"
+    },
+    {
+      "allowance": "free public API, no key; English entries",
+      "kind": "api",
+      "name": "define_word",
+      "purpose": "Look up a word's meanings (Free Dictionary), returned by the Lexicon Counter as a numbered sense slip. Args: word.",
+      "status": "live"
+    },
+    {
+      "allowance": "free public API, no key",
+      "kind": "api",
+      "name": "wiki_lookup",
+      "purpose": "Look up a topic on Wikipedia (the Encyclopaedia Reading Room): the extract with its revision stamp. Args: query.",
+      "status": "live"
+    },
+    {
+      "allowance": "free public API, no key; max 1 request/second by MusicBrainz etiquette, enforced in the workshop",
+      "kind": "api",
+      "name": "music_lookup",
+      "purpose": "Look up music (MusicBrainz, the Discography Registry): MBID-anchored artist, release, release-group or recording candidates with disambiguation. Args: query, kind (default artist).",
+      "status": "live"
+    },
+    {
+      "allowance": "sandbox directory only",
+      "kind": "builtin",
+      "name": "scale_image",
+      "purpose": "Scale an image inside the sandbox, up or down (the Image Scaler): plain Lanczos resampling for all scaling, named targets like '4k'; when a Sparrow XML atlas sits beside the image, the atlas is scaled by the same exact factor so the sprite sheet still loads. Args: path, target ('2x', '0.5x', '3840x2160', '4k').",
+      "status": "live"
+    }
+  ]
+}

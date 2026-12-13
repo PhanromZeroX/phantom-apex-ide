@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# city — Phantom Apex OS front door from any terminal.
+# Finds apex_cli.py via $APEX_CITY_DIR, else relative to this script
+# (ide-pack/bin -> ../../apex_cli.py), else workspace default.
+set -euo pipefail
+if [ -n "${APEX_CITY_DIR:-}" ]; then
+  CLI="$APEX_CITY_DIR/apex_cli.py"
+else
+  HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  CLI="$HERE/../../apex_cli.py"
+fi
+exec python3 "$CLI" "$@"

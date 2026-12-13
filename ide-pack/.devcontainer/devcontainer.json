@@ -1,0 +1,7 @@
+{
+  "name": "Phantom Apex City",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "postCreateCommand": "bash level6/city/ide-pack/install_apex_cli.sh",
+  "customizations": {"vscode": {"extensions": ["ms-python.python", "ms-vscode.powershell"]}},
+  "remoteEnv": {"APEX_OS_STATE": "${containerWorkspaceFolder}/level6/city/apex_state.json"}
+}

@@ -26,6 +26,6 @@
       ]
     }
   },
-  "postCreateCommand": "pwsh --version && python3 --version && git --version",
+  "postCreateCommand": "pwsh --version && python3 --version && git --version && python3 -m pip install ./phantom-apex-lib",
   "remoteUser": "codespace"
 }

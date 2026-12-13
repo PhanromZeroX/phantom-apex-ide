@@ -7,5 +7,11 @@
     "bash": {
       "path": "/bin/bash"
     }
-  }
+  },
+  "terminal.integrated.env.linux": {
+    "APEX_CITY_DIR": "${workspaceFolder}/level6/city",
+    "APEX_OS_STATE": "${workspaceFolder}/level6/city/apex_state.json"
+  },
+  "editor.tabSize": 4,
+  "files.eol": "\n"
 }

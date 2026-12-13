@@ -1,0 +1,104 @@
+{
+  "about": "Phantom City job board: every posted job with its route, price, funding key, and state history. Written by districts.py; the hub's dispatch_job drives the states.",
+  "jobs": {
+    "install5-proof-broke": {
+      "breakdown": {
+        "band": [
+          2,
+          5
+        ],
+        "base": 3,
+        "clamped": false,
+        "extra_calls": 0,
+        "included_calls": 1,
+        "per_extra": 1,
+        "planned_calls": 1
+      },
+      "calls": [
+        {
+          "args": {
+            "expression": "2 + 2"
+          },
+          "tool": "calculate"
+        }
+      ],
+      "citizen": "phantom",
+      "class": "calculate",
+      "district": "workshop",
+      "funding": "escrow",
+      "history": [
+        {
+          "at": "2026-12-05T06:33:15",
+          "note": "routed to The Workshop at 3 Sparks",
+          "state": "posted"
+        },
+        {
+          "at": "2026-12-05T06:33:15",
+          "note": "the sparks key fails: fetcher holds 0 Sparks but the job needs 3 (3 escrow + 0 fee); the Sparks key fails",
+          "state": "refused"
+        }
+      ],
+      "id": "install5-proof-broke",
+      "posted_at": "2026-12-05T06:33:15",
+      "price": 3,
+      "requester": "fetcher",
+      "state": "refused"
+    },
+    "install5-proof-main": {
+      "breakdown": {
+        "band": [
+          2,
+          5
+        ],
+        "base": 3,
+        "clamped": false,
+        "extra_calls": 1,
+        "included_calls": 1,
+        "per_extra": 1,
+        "planned_calls": 2
+      },
+      "calls": [
+        {
+          "args": {
+            "expression": "14000 / 727.9"
+          },
+          "tool": "calculate"
+        },
+        {
+          "args": {
+            "expression": "150000 - 136000"
+          },
+          "tool": "calculate"
+        }
+      ],
+      "citizen": "phantom",
+      "class": "calculate",
+      "district": "workshop",
+      "funding": "owner",
+      "history": [
+        {
+          "at": "2026-12-05T06:33:15",
+          "note": "routed to The Workshop at 4 Sparks",
+          "state": "posted"
+        },
+        {
+          "at": "2026-12-05T06:33:15",
+          "note": "two-key grant res-0001 on local-cpu at dial 0.5743",
+          "state": "dispatched"
+        },
+        {
+          "at": "2026-12-05T06:33:15",
+          "note": "verdict verified; settled at 4 Sparks",
+          "state": "settled_verified"
+        }
+      ],
+      "id": "install5-proof-main",
+      "posted_at": "2026-12-05T06:33:15",
+      "price": 4,
+      "requester": "owner",
+      "state": "settled_verified",
+      "verify_mode": "recompute"
+    }
+  },
+  "seq": 0
+}

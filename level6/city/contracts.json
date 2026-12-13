@@ -1,0 +1,291 @@
+{
+ "about": "Phantom City tool contracts \u2014 the Glove Fitting, paper layer. Every registered tool carries a written contract: the shape of its args, the shape of what comes back, its cost class, whether it requires args at all, and the ways it is known to fail. contracts.py checks a proposed call against this file before the call is trusted. Cost classes follow the city treasury's bookkeeping: only the two 1000-credit workshops (tavily_search, firecrawl_fetch) are metered; everything else is free.",
+ "tools": [
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "an unknown place or timezone name falls back to America/Chicago"
+   ],
+   "input_shape": "optional place or timezone name (empty = home time)",
+   "name": "get_time",
+   "output_shape": "current time string, 12-hour AM/PM",
+   "requires_args": false,
+   "subject_kinds": [
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "an unknown question kind or an unreadable date fails honestly",
+    "an unknown unit or weekday name fails honestly"
+   ],
+   "input_shape": "no args (today's date), or one Almanac question: WEEKDAY(date) / DAY_OF_YEAR(date) / WEEK(date) / ADD(date, n, unit) / DIFF(a, b) / UNTIL(date) / NEXT(weekday)",
+   "name": "get_date",
+   "output_shape": "current date string, YYYY-MM-DD; with a question, the Almanac's answer dict whose 'answer' echoes the full date",
+   "requires_args": false,
+   "subject_kinds": [
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "a non-arithmetic expression is refused",
+    "division by zero fails honestly",
+    "an exponent too large is refused",
+    "a failed cross-check answers 'The numbers do not check out yet.'",
+    "an unknown unit or a cross-dimension conversion is refused"
+   ],
+   "input_shape": "an arithmetic expression ('12 * 8'), a step plan ('STEP1: 200 * 0.17; STEP2: ans + 6'), or a unit conversion ('5 km to mi')",
+   "name": "calculate",
+   "output_shape": "a number; a step plan returns {steps, result, checked}; a conversion returns {result, from_unit, to_unit, answer}",
+   "requires_args": true,
+   "subject_kinds": [
+    "number",
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "a path outside the sandbox is refused",
+    "a path that does not exist fails honestly"
+   ],
+   "input_shape": "a sandbox-relative path (empty = the sandbox root)",
+   "name": "list_files",
+   "output_shape": "the Land Registry census card: {path, taken_at, entries: [{n, name, type, size, mtime, descriptor, stamp (NEW / CHANGED / SAME)}], gone: [{name, was_n, stamp: GONE}], counts}",
+   "requires_args": false,
+   "subject_kinds": [
+    "path"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "a path outside the sandbox is refused",
+    "a file that does not exist fails honestly",
+    "a file reference with no matching entry in the latest survey fails honestly"
+   ],
+   "input_shape": "a sandbox-relative path, or a Land Registry reference ('file #4') from the latest survey",
+   "name": "read_text_file",
+   "output_shape": "the file's text",
+   "requires_args": true,
+   "subject_kinds": [
+    "path"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "a missing title or text fails honestly",
+    "malformed args (expected 'Title | text') fail honestly",
+    "a note the shelf refuses is NOT FILED and fails honestly"
+   ],
+   "input_shape": "'<Title> | <text>'",
+   "name": "remember_note",
+   "slot_kinds": {
+    "title": "title",
+    "text": "body"
+   },
+   "output_shape": "the Notary's receipt: {receipt (NOTE #id SAVED / NOTE #id SUPERSEDES #old / ALREADY NOTED), id, subject} \u2014 the note is filed in the Notary's index, where a conflicting claim supersedes the old one instead of overwriting it",
+   "requires_args": true
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "a title that is not on the shelf returns the memory system's honest error, wrapped as NOT ON SHELF",
+    "a note with no Notary entry, or no recorded source, reports NO SOURCE RECEIPT"
+   ],
+   "input_shape": "'<Title>'",
+   "name": "read_note",
+   "output_shape": "the note through the Verification Window: {title, status (CURRENT / SUPERSEDED BY #id on <date> / NO SOURCE RECEIPT / NOT ON SHELF), note, stamp ('From note #id, saved <date>, source <receipt>'), claim_match}",
+   "requires_args": true,
+   "subject_kinds": [
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [],
+   "input_shape": "no args, or one topic to look up",
+   "name": "list_notes",
+   "output_shape": "the Card Catalogue: {catalogue: [{subject, slug, notes, current, latest, superseded, sourceless}], subjects}; with a topic, also {verdict: 'I have a current note' / 'I only have an old note' / 'I have no note'} and, when there is no note, a gap ticket with numbered follow-up options",
+   "requires_args": false,
+   "subject_kinds": [
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "a check that cannot run in this runtime reports not-ok with its reason instead of guessing (e.g. torch missing)",
+    "an unknown scope word fails honestly",
+    "a partial (scoped) round never reports ALL CLEAR and never changes an issue's status"
+   ],
+   "input_shape": "optional scope word: tokenizer | checkpoint | memory | gate | router | registry (empty = full suite)",
+   "name": "run_diagnostics",
+   "output_shape": "{all_ok, checks: [{name, ok, detail}], round: {complete, passed, total}, issues: [verdict cards], verdict} \u2014 the Night Inspector's Round: failures are fingerprinted into NEW / RECURRING / REGRESSION issues, and ALL CLEAR (N/N checks) is issued only on a complete round",
+   "requires_args": false
+  },
+  {
+   "cost_class": "metered",
+   "failure_modes": [
+    "quota exhausted (1000 credits/month)",
+    "an empty query is refused",
+    "an http error from the API fails honestly",
+    "no key in this runtime -> registered_not_wired"
+   ],
+   "input_shape": "search query text",
+   "name": "tavily_search",
+   "output_shape": "{answer, results: [{title, url, score, content}]}",
+   "requires_args": true,
+   "subject_kinds": [
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "raw SQL is refused by the Guild Cookbook \u2014 Phantom names a recipe and the hub cooks; he never writes SQL",
+    "an unknown recipe name is refused, with the available recipes named",
+    "a missing, extra, or ill-typed slot is refused before anything runs",
+    "a draft recipe cannot run a write operation (quarantine) until it is trusted",
+    "credential_form: PHANTOM_NEON_CONN does not hold a connection string (a management key cannot run SQL)",
+    "no connection string in this runtime -> registered_not_wired",
+    "a SQL error from the database fails honestly (and is logged on the recipe's ladder)",
+    "an http error from the endpoint fails honestly"
+   ],
+   "input_shape": "a Guild Cookbook call: 'RECIPE: <name>' or 'RECIPE: <name> SLOTS: <slot>=<value>; <slot>=<value>' \u2014 slot values may ride Pigeonhole Relay tickets",
+   "name": "neon_query",
+   "output_shape": "{recipe, version, status (draft / trusted), ladder, rows, row_count} for a cooked recipe",
+   "requires_args": true,
+   "subject_kinds": [
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "an unknown op (only get and set exist) is refused",
+    "a set without a value fails honestly",
+    "no token in this runtime -> registered_not_wired",
+    "an http error from the REST endpoint fails honestly"
+   ],
+   "input_shape": "'get <key>' or 'set <key> | <value>'",
+   "name": "upstash_scratch",
+   "output_shape": "{key, value} for get; {key, value, stored} for set",
+   "requires_args": true
+  },
+  {
+   "cost_class": "metered",
+   "failure_modes": [
+    "quota exhausted (1000 credits/month)",
+    "a url that is not http/https is refused",
+    "a page that fails or times out fails honestly",
+    "no key in this runtime -> registered_not_wired"
+   ],
+   "input_shape": "an http/https URL",
+   "name": "firecrawl_fetch",
+   "output_shape": "{url, title, markdown, truncated}",
+   "requires_args": true,
+   "subject_kinds": [
+    "url"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "MyMemory daily quota exhausted (5000 chars/day, shared) -> honest error, never a fake translation",
+    "text over 500 bytes per call is refused",
+    "missing text is refused",
+    "an http error from the endpoint fails honestly"
+   ],
+   "input_shape": "'<text> | <source> | <target>' (source default auto, target default en)",
+   "name": "translate_text",
+   "output_shape": "{translated_text, source, target, match}",
+   "requires_args": true,
+   "subject_kinds": [
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "an unknown place returns found: false, never an invented forecast",
+    "several matching places return candidates for disambiguation, not a guess",
+    "a forecast asked beyond 16 days earns the exact range verdict",
+    "an http error from the API fails honestly"
+   ],
+   "input_shape": "a place name, or coordinates as 'lat, lon'",
+   "name": "get_weather",
+   "output_shape": "{found, place, stamp, current, today, tomorrow} or {found: false, ...}",
+   "requires_args": true,
+   "subject_kinds": [
+    "coords",
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "a word the dictionary does not hold earns the exact verdict 'That is not in the dictionary I use', never an invented definition",
+    "an http error from the API fails honestly"
+   ],
+   "input_shape": "one word",
+   "name": "define_word",
+   "output_shape": "{found, word, phonetic, senses: [{n, part_of_speech, definition, example}], source} or {found: false, word, verdict}",
+   "requires_args": true,
+   "subject_kinds": [
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "a topic with no Wikipedia page returns found: false",
+    "an http error from the API fails honestly"
+   ],
+   "input_shape": "a topic or title to look up",
+   "name": "wiki_lookup",
+   "output_shape": "{found, title, extract, revision, revised_at, stamp, url, also_found} or {found: false, query}",
+   "requires_args": true,
+   "subject_kinds": [
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "close top matches return ambiguous with the disambiguation question, never a guess",
+    "an unknown kind is refused",
+    "an http error from the API fails honestly",
+    "calls are held to 1 request/second by the workshop itself"
+   ],
+   "input_shape": "'<kind>: <query>' or a bare query (kind defaults to artist)",
+   "name": "music_lookup",
+   "output_shape": "{found, kind, query, candidates: [{mbid, name, disambiguation, score}], ambiguous, question?, art?}",
+   "requires_args": true,
+   "subject_kinds": [
+    "text"
+   ]
+  },
+  {
+   "cost_class": "free",
+   "failure_modes": [
+    "a path outside the sandbox is refused",
+    "an image that does not exist fails honestly",
+    "an atlas whose imagePath or declared size disagrees with the image is a mismatched pair and is refused before any pixels move",
+    "an unsupported target (not a factor, an exact size, or '4k') is refused",
+    "a target that changes nothing (the image is already that size) is refused"
+   ],
+   "input_shape": "'<path> | <target>' — a sandbox-relative image path and a target: a factor ('2x', '0.5x'), an exact size ('3840x2160'), or a named fit ('4k')",
+   "name": "scale_image",
+   "output_shape": "the Image Scaler's receipt: {input, output, output_path, input_size, output_size, scale, target, engine ('lanczos' — plain resampling made the pixels), atlas: {source, output, frames, factor_x, factor_y} or null}",
+   "requires_args": true,
+   "subject_kinds": [
+    "path"
+   ]
+  }
+ ]
+}
