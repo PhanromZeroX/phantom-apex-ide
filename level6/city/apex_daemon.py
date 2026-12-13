@@ -23,6 +23,9 @@ Endpoints:
   POST /state/import     adopt signed state bundle (operator +
                          APEX_SYNC_KEY signature; rollback refused;
                          body {"bundle": {...}} or bundle itself)
+  POST /state/import-url fetch signed bundle JSON from an https
+                         URL (operator; 4MiB cap; same signature /
+                         rollback verification; body {"url": "..."})
   GET /state/export      signed bundle (operator only)
   POST /ticket           paid citizen ticket (write mode only);
                          body tool: calculate (default) | get_time |
@@ -58,12 +61,16 @@ kill leaves a stale file that ages out in 10 seconds.
 """
 import argparse
 import hmac
+import ipaddress
 import json
 import os
 import signal
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -107,6 +114,57 @@ def daemon_status(state_path, now=None):
 
 MAX_BODY_BYTES = 8192
 MAX_BUNDLE_BYTES = 4 * 1024 * 1024  # signed state bundle cap
+MAX_IMPORT_URL_CHARS = 2048
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # 3xx surfaces as HTTPError; never follow
+
+
+def fetch_bundle_url(url):
+    """Fetch bundle JSON bytes from an https URL only.
+
+    Refuses non-https, credentialed URLs, and literal
+    private/loopback/link-local/reserved IPs before any network
+    I/O. Redirects are never followed (an https URL must not
+    bounce the daemon to http or an internal address). Body is
+    capped at MAX_BUNDLE_BYTES (read cap+1, then refuse).
+    Raises ValueError(reason) for refusals, OSError/URLError
+    for transport failures."""
+    if not isinstance(url, str) or not url \
+            or len(url) > MAX_IMPORT_URL_CHARS:
+        raise ValueError("bad_url")
+    parts = urllib.parse.urlparse(url)
+    if parts.scheme != "https":
+        raise ValueError("https_required")
+    if not parts.hostname or parts.username or parts.password:
+        raise ValueError("bad_url")
+    try:
+        ip = ipaddress.ip_address(parts.hostname)
+    except ValueError:
+        ip = None
+    if ip is not None and (ip.is_private or ip.is_loopback
+                           or ip.is_link_local or ip.is_reserved
+                           or ip.is_multicast or ip.is_unspecified):
+        raise ValueError("private_address_refused")
+    req = urllib.request.Request(
+        url, headers={"Accept": "application/json",
+                      "User-Agent": "apex-daemon/state-import"})
+    opener = urllib.request.build_opener(_NoRedirect())
+    with opener.open(req, timeout=15) as resp:
+        declared = resp.headers.get("Content-Length")
+        if declared is not None:
+            try:
+                if int(declared) > MAX_BUNDLE_BYTES:
+                    raise ValueError("bundle_too_large")
+            except ValueError as exc:
+                if str(exc) == "bundle_too_large":
+                    raise
+        raw = resp.read(MAX_BUNDLE_BYTES + 1)
+    if len(raw) > MAX_BUNDLE_BYTES:
+        raise ValueError("bundle_too_large")
+    return raw
 
 
 class ApexDaemon:
@@ -121,10 +179,14 @@ class ApexDaemon:
     def __init__(self, state_path, host="0.0.0.0", port=8765,
                  api_key=None, write_enabled=False,
                  rate_limit_per_minute=10,
-                 allow_test_sabotage=False, sync_key=None):
+                 allow_test_sabotage=False, sync_key=None,
+                 fetch_bundle=None):
         # allow_test_sabotage: local tests only, never set by main();
         # lets a test prove verification-failure refund over HTTP.
+        # fetch_bundle: test seam for /state/import-url (callable
+        # url -> bytes); main() always uses fetch_bundle_url.
         self.allow_test_sabotage = allow_test_sabotage
+        self.fetch_bundle = fetch_bundle or fetch_bundle_url
         self.state_path = Path(state_path)
         self.host, self.port = host, port
         self.api_key = api_key or None
@@ -138,6 +200,8 @@ class ApexDaemon:
                       "rate_limited": 0, "oversize_refused": 0,
                       "auth_refused": 0, "state_imports": 0,
                       "state_import_refused": 0,
+                      "state_import_url_requests": 0,
+                      "state_import_url_refused": 0,
                       "state_exports": 0}
         self.cli = apex_cli.ApexCLI(self.state_path)
         self.cli.boot()                      # corrupt = refuse
@@ -442,6 +506,71 @@ class ApexDaemon:
                          "sparks_entries": snap["sparks_entries"],
                          "audit": dict(self.audit)}
 
+    def import_state_url(self, body):
+        """POST /state/import-url {"url": "https://..."}:
+        operator-gated in handler. Fetches signed bundle JSON
+        (https only, 4MiB cap, no redirects), then the exact
+        /state/import path runs APEX_SYNC_KEY signature +
+        generation-rollback verification before anything writes;
+        on adopt the OS reloads in-process. Accepts the bundle
+        itself or the GET /state/export envelope {"bundle": ...}.
+        Audit: state_import_url_requests/refused here, plus
+        state_imports/state_import_refused from import_state."""
+        self.audit["state_import_url_requests"] += 1
+
+        def refuse(code, reason, **extra):
+            self.audit["state_import_url_refused"] += 1
+            return code, {"ok": False, "reason": reason,
+                          "generation": self.osys.updater.current,
+                          "audit": dict(self.audit), **extra}
+
+        if not self.sync_key:
+            return refuse(503, "sync_key_required",
+                          hint="set APEX_SYNC_KEY on host")
+        url = body.get("url")
+        # Scheme/shape check here too, so a monkeypatched/test
+        # fetcher can never smuggle http past the door.
+        if not isinstance(url, str) or not url \
+                or len(url) > MAX_IMPORT_URL_CHARS:
+            return refuse(400, "bad_url")
+        if urllib.parse.urlparse(url).scheme != "https":
+            return refuse(400, "https_required",
+                          hint="bundle URL must be https")
+        try:
+            raw = self.fetch_bundle(url)
+        except ValueError as exc:
+            reason = str(exc) or "fetch_refused"
+            return refuse(413 if reason == "bundle_too_large"
+                          else 400, reason,
+                          max_bytes=MAX_BUNDLE_BYTES)
+        except Exception as exc:
+            return refuse(502, "bundle_fetch_failed",
+                          error=f"{type(exc).__name__}: {exc}")
+        if isinstance(raw, str):
+            raw = raw.encode()
+        if not isinstance(raw, (bytes, bytearray)):
+            return refuse(502, "bundle_fetch_failed",
+                          error="fetcher returned non-bytes")
+        if len(raw) > MAX_BUNDLE_BYTES:
+            return refuse(413, "bundle_too_large",
+                          max_bytes=MAX_BUNDLE_BYTES,
+                          bytes=len(raw))
+        try:
+            fetched = json.loads(raw)
+            assert isinstance(fetched, dict)
+        except Exception as exc:
+            return refuse(422, "bundle_unreadable",
+                          error=f"{type(exc).__name__}: {exc}")
+        bundle = fetched.get("bundle", fetched)
+        if not isinstance(bundle, dict):
+            return refuse(422, "bad_bundle")
+        code, out = self.import_state({"bundle": bundle})
+        if code != 200:
+            self.audit["state_import_url_refused"] += 1
+            out = {**out, "audit": dict(self.audit)}
+        return code, {**out, "source": "import-url",
+                      "fetched_bytes": len(raw)}
+
     def export_state(self):
         """GET /state/export (operator only in handler)."""
         if not self.sync_key:
@@ -545,7 +674,9 @@ class ApexDaemon:
                                 "/display/right"]}))
 
             def do_POST(self):
-                if self.path not in ("/ticket", "/keys", "/state/import"):
+                if self.path not in ("/ticket", "/keys",
+                                     "/state/import",
+                                     "/state/import-url"):
                     return self._send(404, json.dumps(
                         {"ok": False, "reason": "not_found"}))
                 if not daemon.write_enabled:
@@ -585,6 +716,9 @@ class ApexDaemon:
                         {"ok": False, "reason": "bad_json"}))
                 if self.path == "/state/import":
                     code, out = daemon.import_state(body)
+                    return self._send(code, json.dumps(out))
+                if self.path == "/state/import-url":
+                    code, out = daemon.import_state_url(body)
                     return self._send(code, json.dumps(out))
                 if self.path == "/keys":
                     code, out = daemon.provision_key(body)
