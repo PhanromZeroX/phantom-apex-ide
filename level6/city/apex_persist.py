@@ -39,6 +39,7 @@ import os
 import secrets
 import sys
 import tempfile
+import time
 from collections import deque
 from pathlib import Path
 
@@ -129,6 +130,8 @@ def state_dict(osys):
             "keys_issued": k.keys_issued,
             "keys_refused": k.keys_refused,
             "keys_revoked": k.keys_revoked,
+            "keys_expired": k.keys_expired,
+            "keys_rotated": k.keys_rotated,
             # revocation metadata (holder+capability, no tokens):
             # a revoked pair stays revoked across restart and is
             # never re-issued on boot until explicit reissue_key.
@@ -139,7 +142,8 @@ def state_dict(osys):
             "gates_checked": k.gates_checked,
             # metadata only — raw tokens never touch disk
             "keys_active": sorted(
-                ({"holder": r["holder"], "capability": r["capability"]}
+                ({"holder": r["holder"], "capability": r["capability"],
+                  "expires_at": r.get("expires_at")}
                  for r in k._keys.values()),
                 key=lambda r: (r["holder"], r["capability"])),
             "law_names": sorted(k._laws),
@@ -275,6 +279,8 @@ def load_state(osys, path):
     k.keys_refused = k_p["keys_refused"]
     # backward compat: state saved before revocation existed
     k.keys_revoked = k_p.get("keys_revoked", 0)
+    k.keys_expired = k_p.get("keys_expired", 0)
+    k.keys_rotated = k_p.get("keys_rotated", 0)
     k._revoked = {(r["holder"], r["capability"])
                   for r in k_p.get("keys_revoked_pairs", [])}
     k.gates_checked = k_p["gates_checked"]
@@ -283,9 +289,17 @@ def load_state(osys, path):
     for rec in k_p["keys_active"]:
         if (rec["holder"], rec["capability"]) in k._revoked:
             continue            # revoked pairs never re-issue
+        if rec.get("expires_at") is not None \
+                and time.time() >= rec["expires_at"]:
+            k.keys_expired += 1   # expired keys stay dead
+            continue
         token = "cap_" + secrets.token_hex(8)
         k._keys[token] = {"holder": rec["holder"],
-                          "capability": rec["capability"]}
+                          "capability": rec["capability"],
+                          "issued_at": time.time(),
+                          "expires_at": rec.get("expires_at")
+                          if rec.get("expires_at") is not None
+                          else time.time() + k.default_key_ttl}
         reissued.append({"holder": rec["holder"],
                          "capability": rec["capability"],
                          "key": token})

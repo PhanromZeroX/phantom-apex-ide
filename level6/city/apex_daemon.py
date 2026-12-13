@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """Apex OS daemon — the city, live and running constantly on a host.
 
-Stdlib HTTP server, no external dependencies. First version is
-READ-ONLY by design: it serves live state, it never moves Sparks.
-POST /ticket is refused (405) until a capability-key-gated write
-path is designed and proven — tickets still go through apex_cli.
+Stdlib HTTP server, no external dependencies. Read endpoints
+always serve live state. The WRITE path (POST /ticket) is OFF
+unless explicitly enabled (--write / APEX_DAEMON_WRITE=1) AND a
+daemon key is set — fail closed on a public host. A ticket needs
+BOTH keys: X-Apex-Key (host operator) and X-Capability-Key (the
+payer's own ledger.spend capability key, checked pre-money;
+bogus / wrong-permission / expired / revoked all refuse before
+escrow). Operator provisions capability keys via POST /keys
+(X-Apex-Key only, token returned once, TTL expiry applies).
+Rate limit + request-size cap + audit counters on every write
+attempt. Settled tickets save state atomically (apex_persist).
 
 Endpoints:
   GET /health            {"ok": true, "online": true, uptime...}
@@ -12,6 +19,8 @@ Endpoints:
   GET /display/central   neon central display (text)
   GET /display/left      citizens display (text)
   GET /display/right     network & systems display (text)
+  POST /keys             provision capability key (operator)
+  POST /ticket           paid citizen ticket (write mode only)
 
 Auth, honestly: /health is public (host health checks need it).
 /status and /display/* require header X-Apex-Key matching env
@@ -35,6 +44,7 @@ heartbeat is removed, so status flips offline right away; a hard
 kill leaves a stale file that ages out in 10 seconds.
 """
 import argparse
+import hmac
 import json
 import os
 import signal
@@ -81,15 +91,28 @@ def daemon_status(state_path, now=None):
                 data.get("started_at", now)), 1)}
 
 
+MAX_BODY_BYTES = 8192
+
+
 class ApexDaemon:
     def __init__(self, state_path, host="0.0.0.0", port=8765,
-                 api_key=None):
+                 api_key=None, write_enabled=False,
+                 rate_limit_per_minute=10):
         self.state_path = Path(state_path)
         self.host, self.port = host, port
         self.api_key = api_key or None
+        self.write_enabled = bool(write_enabled)
+        self.rate_limit = rate_limit_per_minute
+        self._rate = {}          # ip -> [timestamps]
+        self._lock = threading.Lock()
+        self.audit = {"ticket_requests": 0, "tickets_accepted": 0,
+                      "tickets_refused": 0, "keys_provisioned": 0,
+                      "rate_limited": 0, "oversize_refused": 0,
+                      "auth_refused": 0}
         self.cli = apex_cli.ApexCLI(self.state_path)
         self.cli.boot()                      # corrupt = refuse
-        self.cli._save_disabled = True       # read-only serving
+        # read-only unless write mode explicitly enabled
+        self.cli._save_disabled = not self.write_enabled
         self.osys = self.cli.osys
         self.osys.state_path = str(self.state_path)
         self.started_at = time.time()
@@ -118,7 +141,96 @@ class ApexDaemon:
             "components": len(snap["fabric"]["components"]),
             "network": snap["network"],
             "daemon": daemon_status(self.state_path),
+            "write_enabled": self.write_enabled,
+            "audit": dict(self.audit),
+            "keys": {"expired": self.osys.kernel.keys_expired,
+                     "rotated": self.osys.kernel.keys_rotated},
         }
+
+    # ------------------------------------------------------------ write
+    def _rate_ok(self, ip):
+        now = time.time()
+        hits = [t for t in self._rate.get(ip, [])
+                if now - t < 60]
+        if len(hits) >= self.rate_limit:
+            self._rate[ip] = hits
+            return False
+        hits.append(now)
+        self._rate[ip] = hits
+        return True
+
+    def provision_key(self, body):
+        holder = str(body.get("holder", ""))
+        capability = str(body.get("capability", ""))
+        ttl = body.get("ttl_seconds")
+        if ttl is not None and (not isinstance(ttl, (int, float))
+                                or ttl <= 0 or ttl > 86400):
+            return 400, {"ok": False, "reason": "bad_ttl"}
+        issued = self.osys.kernel.issue_key(
+            holder, capability, ttl_seconds=ttl)
+        if not issued.get("ok"):
+            return 403, issued
+        self.audit["keys_provisioned"] += 1
+        return 200, issued
+
+    def run_ticket(self, body, capability_token):
+        """Two-key paid ticket. Capability precheck BEFORE money;
+        execution through the existing citizen wire; atomic save."""
+        payer = str(body.get("payer", "phantom"))
+        worker = str(body.get("worker", "checker"))
+        expression = str(body.get("expression", "12 * 8 + 6"))
+        price = body.get("price", 10)
+        if not isinstance(price, int) or isinstance(price, bool) \
+                or price <= 0 or price > 1000 \
+                or len(expression) > 200 or payer == worker:
+            self.audit["tickets_refused"] += 1
+            return 400, {"ok": False, "reason": "bad_ticket"}
+        if not capability_token:
+            self.audit["tickets_refused"] += 1
+            return 401, {"ok": False,
+                         "reason": "capability_key_required",
+                         "hint": "send X-Capability-Key header"}
+        with self._lock:
+            gate = self.osys.kernel.check_key(
+                capability_token, "ledger.spend")
+            if not gate.get("ok") or gate.get("holder") != payer:
+                self.audit["tickets_refused"] += 1
+                return 403, {"ok": False,
+                             "reason": gate.get(
+                                 "reason", "key_refused"),
+                             "refused_at": "capability_gate",
+                             "holder": gate.get("holder")}
+            wire = self.cli._citizen_wire()
+            self.osys = self.cli.osys
+            import sparks
+            if not sparks.supply_report()["minted_total"]:
+                wire.seed("phantom", 25)
+                wire.seed("checker", 5)
+            result = wire.route_citizen_ticket(
+                payer=payer, worker=worker,
+                expression=expression, price=price)
+            self.osys = self.cli.osys
+            self.cli._saved = False
+            saved = self.cli.save_if_changed()
+            if result.get("ok"):
+                self.audit["tickets_accepted"] += 1
+            else:
+                self.audit["tickets_refused"] += 1
+            return (200 if result.get("ok") else 422), {
+                "ok": result.get("ok"),
+                "ticket_id": result.get("ticket_id"),
+                "payer": payer, "worker": worker,
+                "expression": expression,
+                "result": result.get("result"),
+                "price": price, "grade": result.get("grade"),
+                "settled": result.get("settled"),
+                "balances_before": result.get("balances_before"),
+                "balances_after": result.get("balances_after"),
+                "conserved": result.get("conserved"),
+                "refused_at": result.get("refused_at"),
+                "generation": self.osys.updater.current,
+                "state_saved": bool(saved),
+                "audit": dict(self.audit)}
 
     def display(self, which):
         render = {"central": apex_display.render_central,
@@ -163,7 +275,9 @@ class ApexDaemon:
             def _authed(self):
                 if not daemon.api_key:
                     return True
-                return self.headers.get("X-Apex-Key") == daemon.api_key
+                return hmac.compare_digest(
+                    self.headers.get("X-Apex-Key") or "",
+                    daemon.api_key)
 
             def do_GET(self):
                 if self.path == "/health":
@@ -190,10 +304,48 @@ class ApexDaemon:
                                 "/display/right"]}))
 
             def do_POST(self):
-                return self._send(405, json.dumps(
-                    {"ok": False, "reason": "read_only_daemon",
-                     "hint": "tickets go through apex_cli until a "
-                             "capability-key-gated write path lands"}))
+                if self.path not in ("/ticket", "/keys"):
+                    return self._send(404, json.dumps(
+                        {"ok": False, "reason": "not_found"}))
+                if not daemon.write_enabled:
+                    return self._send(405, json.dumps(
+                        {"ok": False, "reason": "read_only_daemon",
+                         "hint": "enable --write / "
+                                 "APEX_DAEMON_WRITE=1"}))
+                if not daemon.api_key:
+                    return self._send(503, json.dumps(
+                        {"ok": False,
+                         "reason": "write_requires_daemon_key"}))
+                if not self._authed():
+                    daemon.audit["auth_refused"] += 1
+                    return self._send(401, json.dumps(
+                        {"ok": False, "reason": "key_required"}))
+                if not daemon._rate_ok(self.client_address[0]):
+                    daemon.audit["rate_limited"] += 1
+                    return self._send(429, json.dumps(
+                        {"ok": False, "reason": "rate_limited",
+                         "limit_per_minute": daemon.rate_limit}))
+                length = int(self.headers.get(
+                    "Content-Length") or 0)
+                if length > MAX_BODY_BYTES:
+                    daemon.audit["oversize_refused"] += 1
+                    return self._send(413, json.dumps(
+                        {"ok": False, "reason": "body_too_large",
+                         "max_bytes": MAX_BODY_BYTES}))
+                try:
+                    body = json.loads(
+                        self.rfile.read(length) or b"{}")
+                    assert isinstance(body, dict)
+                except Exception:
+                    return self._send(400, json.dumps(
+                        {"ok": False, "reason": "bad_json"}))
+                if self.path == "/keys":
+                    code, out = daemon.provision_key(body)
+                    return self._send(code, json.dumps(out))
+                daemon.audit["ticket_requests"] += 1
+                code, out = daemon.run_ticket(
+                    body, self.headers.get("X-Capability-Key"))
+                return self._send(code, json.dumps(out))
 
         return Handler
 
@@ -207,7 +359,8 @@ class ApexDaemon:
         print(f"apex daemon ONLINE http://{self.host}:{self.port} "
               f"gen={self.osys.updater.current} "
               f"state={self.state_path} "
-              f"auth={'key' if self.api_key else 'OPEN (localhost only)'}",
+              f"auth={'key' if self.api_key else 'OPEN (localhost only)'} "
+              f"write={'ON' if self.write_enabled else 'off'}",
               flush=True)
         try:
             self.httpd.serve_forever()
@@ -226,7 +379,13 @@ class ApexDaemon:
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description="Apex OS daemon (read-only)")
+    p = argparse.ArgumentParser(
+        description="Apex OS daemon (read + gated write)")
+    p.add_argument("--write", action="store_true",
+                   default=os.environ.get(
+                       "APEX_DAEMON_WRITE") == "1",
+                   help="enable POST /ticket + /keys "
+                        "(requires APEX_DAEMON_KEY)")
     p.add_argument("--state", default=os.environ.get(
         "APEX_OS_STATE", str(HERE / "apex_state.json")))
     p.add_argument("--host", default=os.environ.get(
@@ -236,7 +395,8 @@ def main(argv=None):
                        os.environ.get("APEX_DAEMON_PORT", "8765"))))
     args = p.parse_args(argv)
     daemon = ApexDaemon(args.state, host=args.host, port=args.port,
-                        api_key=os.environ.get("APEX_DAEMON_KEY"))
+                        api_key=os.environ.get("APEX_DAEMON_KEY"),
+                        write_enabled=args.write)
 
     def _sigterm(_sig, _frame):
         threading.Thread(target=daemon.shutdown, daemon=True).start()

@@ -47,6 +47,7 @@ import json
 import os
 import secrets
 import sys
+import time
 from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -91,6 +92,9 @@ class Kernel:
         self.keys_issued = 0
         self.keys_refused = 0
         self.keys_revoked = 0      # revocation events
+        self.keys_expired = 0      # expired-key refusals
+        self.keys_rotated = 0      # rotation events
+        self.default_key_ttl = 3600  # seconds; every key expires
         self.gates_checked = 0
         self._laws = {}            # name -> fn(action) -> True if holds
         self.balances = {}
@@ -104,7 +108,8 @@ class Kernel:
         self.alerts.append(text)
 
     # capability keys -------------------------------------------------
-    def issue_key(self, holder, capability):
+    def issue_key(self, holder, capability, ttl_seconds=None,
+                  now=None):
         if capability not in self.KNOWN_CAPABILITIES:
             self.keys_refused += 1
             self.alert(f"key refused: unknown capability {capability!r} "
@@ -117,11 +122,49 @@ class Kernel:
                        f"is revoked (re-issue required)")
             return {"ok": False, "reason": "key_revoked",
                     "holder": holder, "capability": capability}
-        token = "cap_" + secrets.token_hex(8)
-        self._keys[token] = {"holder": holder, "capability": capability}
+        ttl = self.default_key_ttl if ttl_seconds is None \
+            else ttl_seconds
+        issued_at = time.time() if now is None else now
+        expires_at = issued_at + ttl if ttl is not None else None
+        token = "cap_" + secrets.token_hex(12)
+        self._keys[token] = {"holder": holder,
+                             "capability": capability,
+                             "issued_at": issued_at,
+                             "expires_at": expires_at}
         self.keys_issued += 1
         return {"ok": True, "key": token, "holder": holder,
-                "capability": capability}
+                "capability": capability,
+                "issued_at": issued_at, "expires_at": expires_at,
+                "ttl_seconds": ttl}
+
+    def rotate_key(self, holder, capability, ttl_seconds=None,
+                    now=None):
+        """Rotation: every old token for holder+capability dies,
+        one fresh token issues. Revoked pairs stay revoked —
+        rotation is not a back door around revocation."""
+        if capability not in self.KNOWN_CAPABILITIES:
+            return {"ok": False, "reason": "unknown_capability",
+                    "capability": capability}
+        if (holder, capability) in self._revoked:
+            self.keys_refused += 1
+            self.alert(f"key rotation refused: {capability} for "
+                       f"{holder} is revoked")
+            return {"ok": False, "reason": "key_revoked",
+                    "holder": holder, "capability": capability}
+        doomed = [t for t, r in self._keys.items()
+                  if r["holder"] == holder
+                  and r["capability"] == capability]
+        for token in doomed:
+            del self._keys[token]
+        issued = self.issue_key(holder, capability,
+                                ttl_seconds=ttl_seconds, now=now)
+        if issued.get("ok"):
+            self.keys_rotated += 1
+            issued["rotated"] = True
+            issued["tokens_killed"] = len(doomed)
+            self.alert(f"key rotated: {capability} for {holder} "
+                       f"({len(doomed)} old token(s) killed)")
+        return issued
 
     def check_key(self, token, capability):
         self.gates_checked += 1
@@ -134,6 +177,17 @@ class Kernel:
             return {"ok": False, "reason": "key_revoked",
                     "holder": rec["holder"],
                     "capability": capability}
+        if rec is not None and rec.get("expires_at") is not None \
+                and time.time() >= rec["expires_at"]:
+            del self._keys[token]
+            self.keys_refused += 1
+            self.keys_expired += 1
+            self.alert(f"gate refusal: {capability} key for "
+                       f"{rec['holder']} expired")
+            return {"ok": False, "reason": "key_expired",
+                    "holder": rec["holder"],
+                    "capability": capability,
+                    "expires_at": rec["expires_at"]}
         if rec is None or rec["capability"] != capability:
             self.keys_refused += 1
             self.alert(f"gate refusal: {capability} key missing/invalid")
@@ -189,7 +243,13 @@ class Kernel:
                 "active_tokens": sum(
                     1 for r in self._keys.values()
                     if r["holder"] == holder
-                    and r["capability"] == capability)}
+                    and r["capability"] == capability),
+                "next_expiry": min(
+                    (r["expires_at"] for r in self._keys.values()
+                     if r["holder"] == holder
+                     and r["capability"] == capability
+                     and r.get("expires_at") is not None),
+                    default=None)}
 
     # laws / gates ----------------------------------------------------
     def register_law(self, name, fn):
@@ -688,6 +748,8 @@ class ApexOS:
                 "keys_issued": k.keys_issued,
                 "keys_refused": k.keys_refused,
                 "keys_revoked": k.keys_revoked,
+                "keys_expired": k.keys_expired,
+                "keys_rotated": k.keys_rotated,
                 "revoked_keys": sorted(
                     ({"holder": h, "capability": c}
                      for h, c in k._revoked),

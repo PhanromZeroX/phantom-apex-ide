@@ -19,3 +19,5 @@ services:
         sync: false
       - key: APEX_OS_STATE
         value: level6/city/apex_state.json
+      - key: APEX_DAEMON_WRITE
+        value: "1"

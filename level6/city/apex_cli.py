@@ -40,8 +40,8 @@ buyer job: non-citizen key holder, announced capped seed mint
 only if never seeded, pays a citizen worker; function code
 re-registered by the CLI owner on this path, announced),
 counters + Sparks move for real), update [display-pack|
-tools-pack|network-pack|ideas-pack|daemon-pack], ghost|compress|workspace|counterfactual|delta (idea installs, read-only), rollback, functions, revoke-key /
-reissue-key (--holder/--capability; revocation scope is
+tools-pack|network-pack|ideas-pack|daemon-pack|write-pack], ghost|compress|workspace|counterfactual|delta (idea installs, read-only), rollback, functions, revoke-key /
+reissue-key / rotate-key (--holder/--capability; revocation scope is
 holder+capability, persisted, fresh issue blocked until
 explicit re-issue; old tokens stay dead).
 
@@ -126,6 +126,20 @@ KNOWN_PACKAGES = {
             for n in ("ghost-city", "compression-intelligence",
                       "global-workspace", "counterfactual-engine",
                       "delta-engine")],
+    },
+    "write-pack": {
+        "version": "1.0.0",
+        "dependencies": ["daemon-pack"],
+        "components": [
+            {"name": "write-pack", "version": "1.0.0",
+             "interface": {"in": "http.ticket",
+                           "out": "receipt"},
+             "permissions": ["syscall", "network.door",
+                             "ledger.spend"]},
+            {"name": "key-lifecycle", "version": "1.0.0",
+             "interface": {"in": "key.rotate",
+                           "out": "fresh-token"},
+             "permissions": ["syscall"]}],
     },
     "daemon-pack": {
         "version": "1.0.0",
@@ -521,6 +535,14 @@ class ApexCLI:
         self._print_counters_balances()
         return 0 if result["ok"] else 1
 
+    def cmd_rotate_key(self, holder, capability):
+        result = self.osys.kernel.rotate_key(holder, capability)
+        shown = {k: v for k, v in result.items() if k != "key"}
+        print(f"rotate-key {holder} {capability}: {shown} "
+              f"(fresh token issued, not shown; old tokens dead)")
+        self._print_counters_balances()
+        return 0 if result["ok"] else 1
+
     def cmd_ideas(self, which, arg=None):
         """Idea installs, read-only over live tenant data."""
         import apex_ideas
@@ -584,7 +606,7 @@ def _parse(argv):
                         choices=["status", "left", "central",
                                  "right", "ticket", "update",
                                  "rollback", "functions",
-                                 "revoke-key", "reissue-key",
+                                 "revoke-key", "reissue-key", "rotate-key",
                                  "ghost", "compress", "workspace",
                                  "counterfactual", "delta"])
     parser.add_argument("arg", nargs="?", default=None,
@@ -677,6 +699,9 @@ def main(argv=None):
         elif args.command == "reissue-key":
             rc = cli.cmd_reissue_key(args.holder,
                                      args.capability)
+        elif args.command == "rotate-key":
+            rc = cli.cmd_rotate_key(args.holder,
+                                    args.capability)
         else:                       # argparse choices guard this
             rc = 2
     finally:
