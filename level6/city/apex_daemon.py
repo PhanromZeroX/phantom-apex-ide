@@ -20,7 +20,20 @@ Endpoints:
   GET /display/left      citizens display (text)
   GET /display/right     network & systems display (text)
   POST /keys             provision capability key (operator)
-  POST /ticket           paid citizen ticket (write mode only)
+  POST /state/import     adopt signed state bundle (operator +
+                         APEX_SYNC_KEY signature; rollback refused;
+                         body {"bundle": {...}} or bundle itself)
+  GET /state/export      signed bundle (operator only)
+  POST /ticket           paid citizen ticket (write mode only);
+                         body tool: calculate (default) | get_time |
+                         get_date | read_text_file | list_files | scale_image |
+                         run_diagnostics | word_stats | seal_record
+                         (function tools also need X-Function-Key:
+                         function.run / function.admin),
+                         optional sandbox-relative path for the
+                         file/census tools. Same two-key gating,
+                         sandbox guards run pre-money inside the
+                         wires, verification failure refunds.
 
 Auth, honestly: /health is public (host health checks need it).
 /status and /display/* require header X-Apex-Key matching env
@@ -60,6 +73,7 @@ sys.path.insert(0, str(HERE))
 import apex_cli
 import apex_display
 import apex_persist
+import apex_state_sync
 
 HEARTBEAT_FRESH_SECONDS = 10
 
@@ -92,15 +106,29 @@ def daemon_status(state_path, now=None):
 
 
 MAX_BODY_BYTES = 8192
+MAX_BUNDLE_BYTES = 4 * 1024 * 1024  # signed state bundle cap
 
 
 class ApexDaemon:
+    TICKET_TOOLS = ("calculate", "get_time", "get_date",
+                    "read_text_file", "list_files", "scale_image",
+                    "run_diagnostics", "word_stats", "seal_record")
+    FUNCTION_CAPS = {"word_stats": "function.run",
+                     "seal_record": "function.admin"}
+    MAX_FILE_BYTES = 65536
+    MAX_CENSUS_ENTRIES = 200
+
     def __init__(self, state_path, host="0.0.0.0", port=8765,
                  api_key=None, write_enabled=False,
-                 rate_limit_per_minute=10):
+                 rate_limit_per_minute=10,
+                 allow_test_sabotage=False, sync_key=None):
+        # allow_test_sabotage: local tests only, never set by main();
+        # lets a test prove verification-failure refund over HTTP.
+        self.allow_test_sabotage = allow_test_sabotage
         self.state_path = Path(state_path)
         self.host, self.port = host, port
         self.api_key = api_key or None
+        self.sync_key = sync_key or None
         self.write_enabled = bool(write_enabled)
         self.rate_limit = rate_limit_per_minute
         self._rate = {}          # ip -> [timestamps]
@@ -108,7 +136,9 @@ class ApexDaemon:
         self.audit = {"ticket_requests": 0, "tickets_accepted": 0,
                       "tickets_refused": 0, "keys_provisioned": 0,
                       "rate_limited": 0, "oversize_refused": 0,
-                      "auth_refused": 0}
+                      "auth_refused": 0, "state_imports": 0,
+                      "state_import_refused": 0,
+                      "state_exports": 0}
         self.cli = apex_cli.ApexCLI(self.state_path)
         self.cli.boot()                      # corrupt = refuse
         # read-only unless write mode explicitly enabled
@@ -173,18 +203,44 @@ class ApexDaemon:
         self.audit["keys_provisioned"] += 1
         return 200, issued
 
-    def run_ticket(self, body, capability_token):
+    def run_ticket(self, body, capability_token, function_token=None):
         """Two-key paid ticket. Capability precheck BEFORE money;
-        execution through the existing citizen wire; atomic save."""
+        execution through the existing citizen wires (calculate /
+        get_time / get_date / read_text_file / list_files), each
+        with its own verification + refund path and sandbox guards
+        pre-money; atomic save on settle/refund."""
         payer = str(body.get("payer", "phantom"))
         worker = str(body.get("worker", "checker"))
+        tool = str(body.get("tool", "calculate"))
         expression = str(body.get("expression", "12 * 8 + 6"))
+        path = body.get("path")
+        output = body.get("output")
+        target = body.get("target")
+        scope = body.get("scope")
+        text = body.get("text")
         price = body.get("price", 10)
-        if not isinstance(price, int) or isinstance(price, bool) \
+        sabotage = bool(body.get("sabotage")) \
+            and self.allow_test_sabotage
+        if tool not in self.TICKET_TOOLS \
+                or not isinstance(price, int) \
+                or isinstance(price, bool) \
                 or price <= 0 or price > 1000 \
-                or len(expression) > 200 or payer == worker:
+                or len(expression) > 200 or payer == worker \
+                or (path is not None and (not isinstance(path, str)
+                                          or len(path) > 300)) \
+                or (output is not None and
+                    (not isinstance(output, str)
+                     or len(output) > 300)) \
+                or (target is not None and
+                    (not isinstance(target, str)
+                     or len(target) > 20)) \
+                or (scope is not None and
+                    (not isinstance(scope, str) or len(scope) > 50)) \
+                or (text is not None and
+                    (not isinstance(text, str) or len(text) > 2000)):
             self.audit["tickets_refused"] += 1
-            return 400, {"ok": False, "reason": "bad_ticket"}
+            return 400, {"ok": False, "reason": "bad_ticket",
+                         "tools": list(self.TICKET_TOOLS)}
         if not capability_token:
             self.audit["tickets_refused"] += 1
             return 401, {"ok": False,
@@ -200,15 +256,104 @@ class ApexDaemon:
                                  "reason", "key_refused"),
                              "refused_at": "capability_gate",
                              "holder": gate.get("holder")}
+            if tool in self.FUNCTION_CAPS:
+                # Per-function permission: payer presents own key
+                # for exactly this function's capability
+                # (function.run word_stats / function.admin
+                # seal_record), checked pre-money.
+                if not function_token:
+                    self.audit["tickets_refused"] += 1
+                    return 401, {"ok": False,
+                                 "reason":
+                                     "function_key_required",
+                                 "capability":
+                                     self.FUNCTION_CAPS[tool],
+                                 "hint": "send X-Function-Key "
+                                         "header"}
+                fgate = self.osys.kernel.check_key(
+                    function_token, self.FUNCTION_CAPS[tool])
+                if not fgate.get("ok") or \
+                        fgate.get("holder") != payer:
+                    self.audit["tickets_refused"] += 1
+                    return 403, {"ok": False,
+                                 "reason": fgate.get(
+                                     "reason", "key_refused"),
+                                 "refused_at": "function_gate",
+                                 "capability":
+                                     self.FUNCTION_CAPS[tool],
+                                 "holder": fgate.get("holder")}
             wire = self.cli._citizen_wire()
             self.osys = self.cli.osys
             import sparks
             if not sparks.supply_report()["minted_total"]:
                 wire.seed("phantom", 25)
                 wire.seed("checker", 5)
-            result = wire.route_citizen_ticket(
-                payer=payer, worker=worker,
-                expression=expression, price=price)
+            # Daemon-side size cap for file reads, pre-money (the
+            # wire's own sandbox guard also runs pre-money).
+            if tool == "read_text_file":
+                import apex_file_wire
+                ok, detail = apex_file_wire.validate_sandbox_path(
+                    path or apex_file_wire.DEFAULT_PATH)
+                if ok and detail["bytes"] > self.MAX_FILE_BYTES:
+                    self.audit["tickets_refused"] += 1
+                    return 413, {"ok": False,
+                                 "reason": "file_too_large",
+                                 "refused_at": "sandbox_guard",
+                                 "bytes": detail["bytes"],
+                                 "max_bytes": self.MAX_FILE_BYTES}
+            if tool == "get_time":
+                result = wire.route_time_ticket(
+                    payer=payer, worker=worker, price=price,
+                    sabotage=sabotage)
+            elif tool == "get_date":
+                result = wire.route_date_ticket(
+                    payer=payer, worker=worker, price=price,
+                    sabotage=sabotage)
+            elif tool == "read_text_file":
+                import apex_file_wire
+                result = wire.route_file_ticket(
+                    payer=payer, worker=worker,
+                    path=path or apex_file_wire.DEFAULT_PATH,
+                    price=price, sabotage=sabotage)
+            elif tool == "list_files":
+                result = wire.route_census_ticket(
+                    payer=payer, worker=worker,
+                    path=path or "", price=price,
+                    sabotage=sabotage)
+            elif tool == "scale_image":
+                import apex_write_wire
+                result = wire.route_write_ticket(
+                    payer=payer, worker=worker,
+                    path=path or apex_write_wire.DEFAULT_PATH,
+                    output=output or
+                    apex_write_wire.DEFAULT_OUTPUT,
+                    target=target or apex_write_wire.DEFAULT_TARGET,
+                    price=price, sabotage=sabotage)
+            elif tool == "run_diagnostics":
+                import apex_diag_wire
+                result = wire.route_diag_ticket(
+                    payer=payer, worker=worker,
+                    scope=scope or apex_diag_wire.DEFAULT_SCOPE,
+                    price=price, sabotage=sabotage)
+            elif tool in ("word_stats", "seal_record"):
+                import apex_admin_wire
+                import apex_function_wire
+                wire.ensure_all_functions()
+                if tool == "seal_record":
+                    result = wire.route_admin_ticket(
+                        payer=payer, worker=worker,
+                        text=text or
+                        apex_admin_wire.DEFAULT_SEAL_TEXT,
+                        price=price, sabotage=sabotage)
+                else:
+                    result = wire.route_function_ticket(
+                        payer=payer, worker=worker,
+                        text=text or apex_function_wire.DEFAULT_TEXT,
+                        price=price, sabotage=sabotage)
+            else:
+                result = wire.route_citizen_ticket(
+                    payer=payer, worker=worker,
+                    expression=expression, price=price)
             self.osys = self.cli.osys
             self.cli._saved = False
             saved = self.cli.save_if_changed()
@@ -216,11 +361,14 @@ class ApexDaemon:
                 self.audit["tickets_accepted"] += 1
             else:
                 self.audit["tickets_refused"] += 1
-            return (200 if result.get("ok") else 422), {
+            out = {
                 "ok": result.get("ok"),
                 "ticket_id": result.get("ticket_id"),
+                "tool": tool,
                 "payer": payer, "worker": worker,
-                "expression": expression,
+                "expression": expression if tool == "calculate"
+                else None,
+                "path": result.get("path", path),
                 "result": result.get("result"),
                 "price": price, "grade": result.get("grade"),
                 "settled": result.get("settled"),
@@ -228,9 +376,95 @@ class ApexDaemon:
                 "balances_after": result.get("balances_after"),
                 "conserved": result.get("conserved"),
                 "refused_at": result.get("refused_at"),
+                "step": result.get("step"),
                 "generation": self.osys.updater.current,
                 "state_saved": bool(saved),
                 "audit": dict(self.audit)}
+            for extra in ("sha256", "digest", "counts", "entries",
+                          "gone", "output", "output_size", "scope",
+                          "checks", "verdict", "function"):
+                if result.get(extra) is not None:
+                    out[extra] = result[extra]
+            if isinstance(out.get("entries"), list) \
+                    and len(out["entries"]) > \
+                    self.MAX_CENSUS_ENTRIES:
+                out["entries"] = out["entries"][
+                    :self.MAX_CENSUS_ENTRIES]
+                out["entries_truncated"] = True
+            return (200 if result.get("ok") else 422), out
+
+    def _reload(self):
+        """Reboot OS in-process from state file (after import)."""
+        try:
+            self.cli.close()
+        except Exception:
+            pass
+        self.cli = apex_cli.ApexCLI(self.state_path)
+        self.cli.boot()
+        self.cli._save_disabled = not self.write_enabled
+        self.osys = self.cli.osys
+        self.osys.state_path = str(self.state_path)
+
+    def import_state(self, body):
+        """POST /state/import: operator-gated in handler; here the
+        APEX_SYNC_KEY signature + generation rollback checks run
+        inside apex_state_sync before anything writes. On adopt,
+        OS reloads in-process so status/tickets continue at the
+        imported generation without a restart."""
+        if not self.sync_key:
+            self.audit["state_import_refused"] += 1
+            return 503, {"ok": False,
+                         "reason": "sync_key_required",
+                         "hint": "set APEX_SYNC_KEY on host"}
+        bundle = body.get("bundle", body)
+        if not isinstance(bundle, dict):
+            self.audit["state_import_refused"] += 1
+            return 400, {"ok": False, "reason": "bad_bundle"}
+        with self._lock:
+            try:
+                self.cli.close()
+            except Exception:
+                pass
+            result = apex_state_sync.import_bundle_dict(
+                bundle, self.state_path, self.sync_key)
+            self._reload()
+            if not result.get("ok"):
+                self.audit["state_import_refused"] += 1
+                return 422, {**result,
+                             "generation":
+                                 self.osys.updater.current,
+                             "audit": dict(self.audit)}
+            self.audit["state_imports"] += 1
+            snap = self.status()
+            return 200, {**result, "adopted": True,
+                         "counters": snap["counters"],
+                         "balances": snap["balances"],
+                         "sparks_entries": snap["sparks_entries"],
+                         "audit": dict(self.audit)}
+
+    def export_state(self):
+        """GET /state/export (operator only in handler)."""
+        if not self.sync_key:
+            return 503, {"ok": False,
+                         "reason": "sync_key_required",
+                         "hint": "set APEX_SYNC_KEY on host"}
+        with self._lock:
+            if self.write_enabled:
+                self.cli._saved = False
+                self.cli.save_if_changed()
+                if not self.state_path.exists():
+                    apex_persist.save_state(
+                        self.osys, self.state_path)
+            made = apex_state_sync.export_bundle_dict(
+                self.state_path, self.sync_key)
+            if not made.get("ok"):
+                return 422, made
+            self.audit["state_exports"] += 1
+            return 200, {"ok": True,
+                         "generation": made["generation"],
+                         "sha256": made["sha256"],
+                         "tenant_files": made["tenant_files"],
+                         "bundle": made["bundle"]}
 
     def display(self, which):
         render = {"central": apex_display.render_central,
@@ -290,6 +524,13 @@ class ApexDaemon:
                     return self._send(401, json.dumps(
                         {"ok": False, "reason": "key_required",
                          "hint": "send X-Apex-Key header"}))
+                if self.path == "/state/export":
+                    if not daemon.api_key:
+                        return self._send(503, json.dumps(
+                            {"ok": False, "reason":
+                             "export_requires_daemon_key"}))
+                    code, out = daemon.export_state()
+                    return self._send(code, json.dumps(out))
                 if self.path == "/status":
                     return self._send(200, json.dumps(daemon.status()))
                 if self.path.startswith("/display/"):
@@ -304,7 +545,7 @@ class ApexDaemon:
                                 "/display/right"]}))
 
             def do_POST(self):
-                if self.path not in ("/ticket", "/keys"):
+                if self.path not in ("/ticket", "/keys", "/state/import"):
                     return self._send(404, json.dumps(
                         {"ok": False, "reason": "not_found"}))
                 if not daemon.write_enabled:
@@ -327,11 +568,14 @@ class ApexDaemon:
                          "limit_per_minute": daemon.rate_limit}))
                 length = int(self.headers.get(
                     "Content-Length") or 0)
-                if length > MAX_BODY_BYTES:
+                cap_bytes = MAX_BUNDLE_BYTES \
+                    if self.path == "/state/import" \
+                    else MAX_BODY_BYTES
+                if length > cap_bytes:
                     daemon.audit["oversize_refused"] += 1
                     return self._send(413, json.dumps(
                         {"ok": False, "reason": "body_too_large",
-                         "max_bytes": MAX_BODY_BYTES}))
+                         "max_bytes": cap_bytes}))
                 try:
                     body = json.loads(
                         self.rfile.read(length) or b"{}")
@@ -339,12 +583,17 @@ class ApexDaemon:
                 except Exception:
                     return self._send(400, json.dumps(
                         {"ok": False, "reason": "bad_json"}))
+                if self.path == "/state/import":
+                    code, out = daemon.import_state(body)
+                    return self._send(code, json.dumps(out))
                 if self.path == "/keys":
                     code, out = daemon.provision_key(body)
                     return self._send(code, json.dumps(out))
                 daemon.audit["ticket_requests"] += 1
                 code, out = daemon.run_ticket(
-                    body, self.headers.get("X-Capability-Key"))
+                    body, self.headers.get("X-Capability-Key"),
+                    function_token=self.headers.get(
+                        "X-Function-Key"))
                 return self._send(code, json.dumps(out))
 
         return Handler
@@ -396,7 +645,8 @@ def main(argv=None):
     args = p.parse_args(argv)
     daemon = ApexDaemon(args.state, host=args.host, port=args.port,
                         api_key=os.environ.get("APEX_DAEMON_KEY"),
-                        write_enabled=args.write)
+                        write_enabled=args.write,
+                        sync_key=os.environ.get("APEX_SYNC_KEY"))
 
     def _sigterm(_sig, _frame):
         threading.Thread(target=daemon.shutdown, daemon=True).start()

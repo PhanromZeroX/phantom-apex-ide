@@ -141,6 +141,39 @@ KNOWN_PACKAGES = {
                            "out": "fresh-token"},
              "permissions": ["syscall"]}],
     },
+    # GEN 8: daemon ticket types beyond calculate + signed
+    # state-sync bundle (host adopts home generation safely).
+    "ticket-types-pack": {
+        "version": "1.0.0",
+        "dependencies": ["write-pack"],
+        "components": [
+            {"name": "ticket-types-pack", "version": "1.0.0",
+             "interface": {"in": "http.ticket.tool",
+                           "out": "receipt"},
+             "permissions": ["syscall", "network.door",
+                             "ledger.spend", "tool.call"]},
+            {"name": "state-sync", "version": "1.0.0",
+             "interface": {"in": "signed-bundle",
+                           "out": "adopted-generation"},
+             "permissions": ["syscall"]}],
+    },
+    # GEN 9: daemon state import/export door + remaining ticket
+    # types (scale_image/run_diagnostics/word_stats/seal_record
+    # with per-function permission keys over HTTP).
+    "state-door-pack": {
+        "version": "1.0.0",
+        "dependencies": ["ticket-types-pack"],
+        "components": [
+            {"name": "state-door-pack", "version": "1.0.0",
+             "interface": {"in": "http.state.import",
+                           "out": "adopted-generation"},
+             "permissions": ["syscall", "network.door"]},
+            {"name": "function-tickets", "version": "1.0.0",
+             "interface": {"in": "http.ticket.function",
+                           "out": "receipt"},
+             "permissions": ["syscall", "network.door",
+                             "function.run", "function.admin"]}],
+    },
     "daemon-pack": {
         "version": "1.0.0",
         "dependencies": ["network-pack"],
@@ -571,6 +604,28 @@ class ApexCLI:
         print(json.dumps(result, indent=2, default=str))
         return 0 if result.get("ok") else 1
 
+    def cmd_export_state(self, out):
+        import apex_state_sync
+        result = apex_state_sync.export_bundle(
+            self.state_path, out or "apex_state_bundle.json",
+            os.environ.get("APEX_SYNC_KEY"))
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+
+    def cmd_import_state(self, bundle):
+        import apex_state_sync
+        result = apex_state_sync.import_bundle(
+            bundle or "apex_state_bundle.json", self.state_path,
+            os.environ.get("APEX_SYNC_KEY"))
+        print(json.dumps(result, indent=2))
+        if result["ok"]:
+            # Imported state is the commit point; this process's
+            # in-memory OS must not overwrite it on shutdown.
+            self._save_disabled = True
+            print("imported; restart to boot the adopted "
+                  "generation")
+        return 0 if result["ok"] else 1
+
     def cmd_functions(self):
         manifest = self.osys.functions.manifest()
         print(json.dumps(manifest, indent=2))
@@ -605,12 +660,14 @@ def _parse(argv):
     parser.add_argument("command", nargs="?", default="status",
                         choices=["status", "left", "central",
                                  "right", "ticket", "update",
-                                 "rollback", "functions",
+                                 "rollback", "functions", "export-state",
+                                 "import-state",
                                  "revoke-key", "reissue-key", "rotate-key",
                                  "ghost", "compress", "workspace",
                                  "counterfactual", "delta"])
     parser.add_argument("arg", nargs="?", default=None,
-                        help="package name for update")
+                        help="package name for update; bundle path for "
+                             "export-state / import-state")
     parser.add_argument("--tool", default="calculate",
                         choices=["calculate", "get_time", "get_date",
                                  "read_text_file", "scale_image",
@@ -692,6 +749,10 @@ def main(argv=None):
         elif args.command in ("ghost", "compress", "workspace",
                               "counterfactual", "delta"):
             rc = cli.cmd_ideas(args.command, args.arg)
+        elif args.command == "export-state":
+            rc = cli.cmd_export_state(args.arg)
+        elif args.command == "import-state":
+            rc = cli.cmd_import_state(args.arg)
         elif args.command == "functions":
             rc = cli.cmd_functions()
         elif args.command == "revoke-key":
