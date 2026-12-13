@@ -7,3 +7,15 @@ services:
     envVars:
       - key: PASSWORD
         generateValue: true
+  - type: web
+    name: phantom-apex-daemon
+    runtime: python
+    plan: free
+    buildCommand: "true"
+    startCommand: "python3 level6/city/apex_daemon.py"
+    healthCheckPath: /health
+    envVars:
+      - key: APEX_DAEMON_KEY
+        sync: false
+      - key: APEX_OS_STATE
+        value: level6/city/apex_state.json

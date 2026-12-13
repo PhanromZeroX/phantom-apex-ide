@@ -1,0 +1,17 @@
+# Render Blueprint: Apex OS daemon (read-only status/display service)
+# Deploy: Render dashboard > Blueprints > point at repo containing
+# level6/city + this file, set APEX_DAEMON_KEY in the dashboard
+# (never in git). Free tier sleeps when idle; first request wakes it.
+services:
+  - type: web
+    name: phantom-apex-daemon
+    runtime: python
+    plan: free
+    buildCommand: "true"
+    startCommand: "python3 level6/city/apex_daemon.py"
+    healthCheckPath: /health
+    envVars:
+      - key: APEX_DAEMON_KEY
+        sync: false
+      - key: APEX_OS_STATE
+        value: level6/city/apex_state.json

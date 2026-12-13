@@ -577,6 +577,7 @@ class ApexOS:
         self.updater = Updater(self)
         self.network_calls = 0
         self.network_refused = 0
+        self.state_path = None  # set by cli/daemon for heartbeat
         self._boot_core()
 
     def _boot_core(self):
@@ -743,6 +744,13 @@ class ApexOS:
         # counterfactual/delta), read-only over live entries.
         snap["ideas"] = apex_ideas.ideas_snapshot(
             snap, apex_ideas.load_entries(self.city_dir))
+        # Daemon online/offline, honestly from heartbeat freshness.
+        if self.state_path:
+            import apex_daemon
+            snap["daemon"] = apex_daemon.daemon_status(self.state_path)
+        else:
+            snap["daemon"] = {"online": False,
+                              "reason": "no_state_path"}
         return snap
 
 

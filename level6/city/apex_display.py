@@ -84,7 +84,9 @@ def _header(snap, title, color):
     left = _c(f"⌬ {title}", CYAN + BOLD, color)
     clock = datetime.now(ZoneInfo("America/Chicago")) \
         .strftime("%I:%M:%S %p CT")
-    right_text = (f"● LIVE · GEN {gen} · OS "
+    online = (snap.get("daemon") or {}).get("online")
+    badge = "● ONLINE" if online else "○ OFFLINE"
+    right_text = (f"{badge} · LIVE · GEN {gen} · OS "
                   f"{snap.get('os_version', '—')} · {clock}")
     right = _c(right_text, PURPLE, color)
     plain_len = len(f"⌬ {title}") + len(right_text)
