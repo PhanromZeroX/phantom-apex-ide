@@ -11,7 +11,7 @@ services:
     name: phantom-apex-daemon
     runtime: python
     plan: free
-    buildCommand: "true"
+    buildCommand: "pip install -r requirements.txt"
     startCommand: "python3 level6/city/apex_daemon.py"
     healthCheckPath: /health
     envVars:
