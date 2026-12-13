@@ -1,0 +1,694 @@
+"""Apex OS CLI — the city's front door, with a memory (2026-12-13).
+
+Kaream approved wiring auto-save on shutdown + auto-load on boot
+into the CLI, so opening the display in a NEW process shows the
+city's real counters without anyone calling save/load by hand.
+
+Boot:
+  * State file: --state PATH, else $APEX_OS_STATE, else
+    apex_state.json beside the OS files. The tenant money ledger
+    lives in a sibling directory (<state-stem>_tenant/) so the
+    real city books (sparks_ledger.json in this folder) are never
+    written by the CLI.
+  * Missing state file = clean genesis first boot, announced.
+  * Corrupt state file = REFUSE to boot on it (checksum/format
+    failure from apex_persist), file left byte-identical, exit 3.
+    Nothing is silently wiped or overwritten. With the explicit
+    --quarantine flag only, the corrupt file is renamed aside
+    with a timestamp and the CLI boots genesis — the corrupt
+    bytes are preserved, never destroyed.
+  * Restored state: counters/generation/components exact, old
+    capability tokens dead, keys re-issued fresh (apex_persist).
+
+Commands: status|left|central|right (displays from loaded live
+state), ticket (one real citizen-to-citizen paid ticket through
+apex_census_wire; --tool calculate (default), get_time,
+get_date, read_text_file (--path, sandbox-relative only),
+scale_image (--path input PNG, --output sandbox PNG that must
+not exist yet, --target factor/size; the sandbox WRITE tool),
+list_files (--path sandbox folder, default root; Land Registry
+census verified against an independent listing) or
+run_diagnostics (--scope gate|registry|memory|tokenizer;
+checkpoint/router/full-suite scopes refused pre-money;
+verified against an independent re-run of the check) or
+custom_function (--text; --function word_stats (function.run)
+or seal_record (function.admin), called through the network
+door under the worker's network.door + matching function key —
+the door never auto-issues function keys, per-function
+separation enforced; --payer outside-caller runs the outside
+buyer job: non-citizen key holder, announced capped seed mint
+only if never seeded, pays a citizen worker; function code
+re-registered by the CLI owner on this path, announced),
+counters + Sparks move for real), update [display-pack|
+tools-pack|network-pack|ideas-pack|daemon-pack], ghost|compress|workspace|counterfactual|delta (idea installs, read-only), rollback, functions, revoke-key /
+reissue-key (--holder/--capability; revocation scope is
+holder+capability, persisted, fresh issue blocked until
+explicit re-issue; old tokens stay dead).
+
+Shutdown: auto-save, atomically with checksum (apex_persist),
+but ONLY when the state actually changed during the command
+(checksum of the state dict compared with boot). Read-only
+display commands never rewrite the state file. Save runs in a
+finally path and is also registered with atexit, so an early
+exit still saves a changed state. A failed (corrupt) boot
+disables saving entirely — it can never overwrite the evidence.
+
+Honest limits: nine ticket types (calculate, get_time, get_date,
+read_text_file, scale_image, list_files, run_diagnostics,
+custom_function word_stats/seal_record via network door,
+outside-caller word_stats purchase),
+in-process runtime,
+code (laws/component entrypoints/custom functions) is metadata
+across restart and must be re-registered by its owner, ticket
+money runs on the tenant ledger beside the state file (real
+sparks.py logic; genesis seed is a real capped mint, announced,
+only when that tenant ledger is empty). No training, no
+checkpoints, no mutation.
+"""
+
+import argparse
+import atexit
+import json
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import apex_display  # noqa: E402
+import apex_os  # noqa: E402
+import apex_persist  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_STATE = HERE / "apex_state.json"
+ENV_VAR = "APEX_OS_STATE"
+
+# Packages the CLI knows how to install. Real updater path:
+# register -> stage (compat + dependency checks) -> apply
+# (atomic generation switch). Rollback returns hash-exact.
+KNOWN_PACKAGES = {
+    "display-pack": {
+        "version": "1.1.0",
+        "components": [{"name": "display-pack", "version": "1.1.0",
+                        "interface": {"in": "snapshot", "out": "text"},
+                        "permissions": ["syscall"]}],
+    },
+    # Second package: a real component manifest change (tools-pack
+    # component joins the fabric), dependent on display-pack so a
+    # missing-dependency install is refused before anything moves.
+    "tools-pack": {
+        "version": "1.0.0",
+        "dependencies": ["display-pack"],
+        "components": [{"name": "tools-pack", "version": "1.0.0",
+                        "interface": {"in": "ticket",
+                                      "out": "receipt"},
+                        "permissions": ["syscall", "tool.call"]}],
+    },
+    # Third package: the network door as a fabric component —
+    # outside callers reach custom functions only through the
+    # gated door (ApexOS.network_door), never directly. No core
+    # component covers the door yet (kernel/aios/fabric/
+    # factory-link/updater/functions + display/tools packs), so
+    # this is a real manifest addition, dependent on tools-pack.
+    # Fourth package: Kaream's idea installs — Ghost City,
+    # compression intelligence, Global Workspace, Counterfactual
+    # and Delta engines (apex_ideas.py). Read-only machinery,
+    # no mutation, dependent on network-pack.
+    "ideas-pack": {
+        "version": "1.0.0",
+        "dependencies": ["network-pack"],
+        "components": [
+            {"name": n, "version": "1.0.0",
+             "interface": {"in": "snapshot+ledger",
+                           "out": "dict-result"},
+             "permissions": ["syscall"]}
+            for n in ("ghost-city", "compression-intelligence",
+                      "global-workspace", "counterfactual-engine",
+                      "delta-engine")],
+    },
+    "daemon-pack": {
+        "version": "1.0.0",
+        "dependencies": ["network-pack"],
+        "components": [{"name": "daemon-pack", "version": "1.0.0",
+                        "interface": {"in": "http.read",
+                                      "out": "status+display"},
+                        "permissions": ["syscall", "network.door"]}],
+    },
+    "network-pack": {
+        "version": "1.0.0",
+        "dependencies": ["tools-pack"],
+        "components": [{"name": "network-pack", "version": "1.0.0",
+                        "interface": {"in": "network.door",
+                                      "out": "function-result"},
+                        "permissions": ["syscall", "network.door",
+                                        "function.run"]}],
+    },
+}
+
+
+class BootRefused(Exception):
+    def __init__(self, result):
+        super().__init__(result.get("reason", "boot_refused"))
+        self.result = result
+
+
+class ApexCLI:
+    """One boot of the OS: auto-load in, auto-save out."""
+
+    def __init__(self, state_path):
+        self.state_path = Path(state_path)
+        # Tenant dir beside the state file: money + registry copies
+        # live here, never in the real city books.
+        self.tenant_dir = (self.state_path.parent
+                           / (self.state_path.stem + "_tenant"))
+        self.wire = None            # CitizenWire, built on demand
+        self.osys = None
+        self.restored = False
+        self.quarantined_to = None
+        self._boot_checksum = None
+        self._save_disabled = False
+        self._saved = False
+
+    # ------------------------------------------------------------- boot
+    def boot(self, quarantine=False):
+        """Auto-load. Raises BootRefused on corrupt state."""
+        if self.tenant_dir.exists():
+            city_dir = str(self.tenant_dir)
+        else:
+            # No tenant yet: read citizens/tools from the real
+            # registry (read-only); sparks figures honestly empty
+            # until the first ticket creates the tenant ledger.
+            city_dir = str(HERE)
+        self.osys = apex_os.ApexOS(city_dir=city_dir)
+        result = apex_persist.load_state(self.osys, self.state_path)
+        if not result["ok"]:
+            if quarantine and self.state_path.exists():
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                aside = self.state_path.with_name(
+                    f"{self.state_path.name}.corrupt-{stamp}")
+                os.replace(self.state_path, aside)
+                self.quarantined_to = aside
+                self.osys = apex_os.ApexOS(city_dir=city_dir)
+                result = apex_persist.load_state(self.osys,
+                                                 self.state_path)
+            else:
+                # Never overwrite the evidence on the way out.
+                self._save_disabled = True
+                raise BootRefused(result)
+        self.osys.state_path = str(self.state_path)
+        self.restored = not result.get("first_boot", False)
+        self._boot_checksum = apex_persist._checksum(
+            apex_persist.state_dict(self.osys))
+        atexit.register(self.save_if_changed)
+        return result
+
+    def banner(self):
+        gen = self.osys.updater.current
+        if self.quarantined_to is not None:
+            how = (f"corrupt state quarantined to "
+                   f"{self.quarantined_to.name}; genesis boot")
+        elif self.restored:
+            how = f"state restored from {self.state_path}"
+        else:
+            how = f"genesis first boot (no state file at " \
+                  f"{self.state_path})"
+        return f"⌬ APEX CLI · GEN {gen} · {how}"
+
+    # ---------------------------------------------------------- shutdown
+    def save_if_changed(self):
+        """Auto-save on shutdown, only if state really changed."""
+        if self._save_disabled or self.osys is None or self._saved:
+            return None
+        current = apex_persist._checksum(
+            apex_persist.state_dict(self.osys))
+        if current == self._boot_checksum:
+            return None             # read-only command: no rewrite
+        saved = apex_persist.save_state(self.osys, self.state_path)
+        self._saved = True
+        self._boot_checksum = current
+        return saved
+
+    # ------------------------------------------------------------- wire
+    def _citizen_wire(self):
+        """Build the ticket wire on the tenant ledger, OS state
+        carried over from boot (counters continue, not zero)."""
+        if self.wire is not None:
+            return self.wire
+        import apex_admin_wire
+        import apex_census_wire
+        import apex_citizen_wire
+        import apex_diag_wire
+        import apex_date_wire
+        import apex_file_wire
+        import apex_function_wire
+        import apex_ghost_factory_wire
+        import apex_time_wire
+        import apex_write_wire
+        wire = apex_ghost_factory_wire.GhostFactoryWire(
+            workdir=str(self.tenant_dir))
+        # The wire built its own fresh ApexOS; load the booted
+        # state into it so this process continues the city's
+        # counters/generation instead of restarting them.
+        if self.state_path.exists():
+            loaded = apex_persist.load_state(wire.osys,
+                                             self.state_path)
+            if not loaded["ok"]:    # boot already proved it loads
+                raise BootRefused(loaded)
+        else:
+            # Genesis: carry over anything boot already did.
+            wire.osys = self.osys
+            wire.osys.city_dir = str(self.tenant_dir)
+        # All ticket tools registered on whichever OS instance
+        # carries the counters (idempotent; covers restored state
+        # saved before get_time/get_date existed).
+        wire.osys.aios.register_tool(apex_citizen_wire.LABEL,
+                                     "tool.call")
+        wire.osys.aios.register_tool(apex_time_wire.LABEL_TIME,
+                                     "tool.call")
+        wire.osys.aios.register_tool(apex_date_wire.LABEL_DATE,
+                                     "tool.call")
+        wire.osys.aios.register_tool(apex_file_wire.LABEL_FILE,
+                                     "tool.call")
+        wire.osys.aios.register_tool(apex_write_wire.LABEL_WRITE,
+                                     "tool.call")
+        wire.osys.aios.register_tool(apex_census_wire.LABEL_CENSUS,
+                                     "tool.call")
+        wire.osys.aios.register_tool(apex_diag_wire.LABEL_DIAG,
+                                     "tool.call")
+        wire.osys.aios.register_tool(
+            apex_function_wire.LABEL_FUNCTION, "tool.call")
+        wire.osys.aios.register_tool(
+            apex_ghost_factory_wire.LABEL_GHOST_FACTORY,
+            "tool.call")
+        self.osys = wire.osys
+        self.wire = wire
+        return wire
+
+    def close(self):
+        if self.wire is not None:
+            self.wire.close()       # restores sparks ledger path
+            self.wire = None
+
+    # ---------------------------------------------------------- commands
+    def cmd_display(self, which, color):
+        snap = self.osys.snapshot()
+        render = {"status": apex_display.render_central,
+                  "central": apex_display.render_central,
+                  "left": apex_display.render_left,
+                  "right": apex_display.render_right}[which]
+        print(render(snap, color=color))
+        self._print_counters_balances(snap)
+
+    def _print_counters_balances(self, snap=None):
+        snap = snap or self.osys.snapshot()
+        k, a = snap["kernel"], snap["aios"]
+        print(f"counters: gates={k['gates_checked']} "
+              f"keys={k['keys_issued']}/{k['keys_refused']} "
+              f"routed={a['routed']} syscalls={a['syscalls']} "
+              f"tool_calls={a['tool_calls']} "
+              f"gen={snap['generation']}")
+        revoked = k.get("revoked_keys") or []
+        if revoked:
+            print("revoked keys: " + ", ".join(
+                f"{r['holder']}:{r['capability']}"
+                for r in revoked))
+        ref = apex_persist.state_dict(self.osys)["sparks_reference"]
+        bal = ref["balances"]
+        outside = (f"outside-caller={bal['outside-caller']} "
+                   if "outside-caller" in bal else "")
+        print(f"balances (tenant ledger): "
+              f"phantom={bal.get('phantom', 0)} "
+              f"checker={bal.get('checker', 0)} {outside}"
+              f"escrow_open={sum(ref['escrow_open'].values())} "
+              f"sparks_entries={ref['entries']}")
+
+    def cmd_ticket(self, payer, worker, expression, price,
+                   tool="calculate", path=None, output=None,
+                   target=None, scope=None, text=None,
+                   function="word_stats"):
+        wire = self._citizen_wire()
+        import sparks
+        if not sparks.supply_report()["minted_total"]:
+            # Empty tenant ledger: genesis seed, real capped mint,
+            # announced — never silent money.
+            print("genesis seed (empty tenant ledger):",
+                  wire.seed("phantom", 25), wire.seed("checker", 5))
+        if tool == "ghost_factory":
+            result = wire.route_ghost_factory_ticket(
+                payer=payer, worker=worker, price=price)
+            res = result.get("result") or {}
+            exam = res.get("exam") or {}
+            what = (f"ghost_factory steps="
+                    f"{len(res.get('ghost_steps') or [])} "
+                    f"candidates="
+                    f"{len(res.get('exam_candidates') or [])} "
+                    f"exam {exam.get('prompt')!r} -> "
+                    f"{exam.get('answer')} "
+                    f"passed={exam.get('passed')}")
+        elif tool == "custom_function":
+            import apex_admin_wire
+            import apex_function_wire
+            fname = function or "word_stats"
+            # CLI owns both known functions; re-register any
+            # stub/absent code explicitly, announced, so the
+            # persisted manifest carries both with capabilities.
+            for known_fn, prior in \
+                    wire.ensure_all_functions().items():
+                if prior != "live":
+                    print(f"custom function {known_fn}: "
+                          f"code {prior} after boot; owner "
+                          f"re-registering (code is not "
+                          f"persisted)")
+            if payer == apex_admin_wire.OUTSIDE_CALLER:
+                seed = wire.ensure_outside_caller()
+                if seed.get("seeded"):
+                    print(f"outside-caller seed (announced capped "
+                          f"mint, E4): {seed['amount']} Sparks, "
+                          f"balance {seed['balance']}")
+                result = wire.route_outside_ticket(
+                    payer=payer, worker=worker,
+                    text=text or apex_function_wire.DEFAULT_TEXT,
+                    price=price)
+            elif fname == apex_admin_wire.ADMIN_FUNCTION:
+                result = wire.route_admin_ticket(
+                    payer=payer, worker=worker,
+                    text=text or apex_admin_wire.DEFAULT_SEAL_TEXT,
+                    price=price)
+            else:
+                result = wire.route_function_ticket(
+                    payer=payer, worker=worker,
+                    text=text or apex_function_wire.DEFAULT_TEXT,
+                    price=price)
+            what = (f"custom_function {fname} via "
+                    f"network door result={result.get('result')}")
+        elif tool == "run_diagnostics":
+            import apex_diag_wire
+            result = wire.route_diag_ticket(
+                payer=payer, worker=worker,
+                scope=scope or apex_diag_wire.DEFAULT_SCOPE,
+                price=price)
+            checks = result.get("checks") or []
+            what = (f"run_diagnostics scope="
+                    f"{scope or apex_diag_wire.DEFAULT_SCOPE} "
+                    f"checks="
+                    f"{[(c['name'], c['ok']) for c in checks]} "
+                    f"verdict={result.get('verdict')} digest="
+                    f"{str(result.get('digest'))[:16]}…")
+        elif tool == "list_files":
+            result = wire.route_census_ticket(
+                payer=payer, worker=worker,
+                path=path or "", price=price)
+            names = [e["name"] for e in
+                     (result.get("entries") or [])]
+            what = (f"list_files path={path or ''!r} "
+                    f"entries={names} counts="
+                    f"{result.get('counts')} digest="
+                    f"{str(result.get('digest'))[:16]}…")
+        elif tool == "scale_image":
+            import apex_write_wire
+            result = wire.route_write_ticket(
+                payer=payer, worker=worker,
+                path=path or apex_write_wire.DEFAULT_PATH,
+                output=output or apex_write_wire.DEFAULT_OUTPUT,
+                target=target or apex_write_wire.DEFAULT_TARGET,
+                price=price)
+            what = (f"scale_image {result.get('path')} -> "
+                    f"{result.get('output')} "
+                    f"{result.get('output_size')} "
+                    f"sha256={str(result.get('sha256'))[:16]}…")
+        elif tool == "read_text_file":
+            import apex_file_wire
+            result = wire.route_file_ticket(
+                payer=payer, worker=worker,
+                path=path or apex_file_wire.DEFAULT_PATH, price=price)
+            what = (f"read_text_file {result.get('path')} "
+                    f"sha256={str(result.get('sha256'))[:16]}…")
+        elif tool == "get_date":
+            result = wire.route_date_ticket(
+                payer=payer, worker=worker, price=price)
+            what = f"get_date = {result.get('result')} " \
+                   f"(America/Chicago)"
+        elif tool == "get_time":
+            result = wire.route_time_ticket(
+                payer=payer, worker=worker, price=price)
+            what = f"get_time = {result.get('result')} " \
+                   f"(America/Chicago)"
+        else:
+            result = wire.route_citizen_ticket(
+                payer=payer, worker=worker, expression=expression,
+                price=price)
+            what = f"{expression} = {result.get('result')}"
+        if result["ok"]:
+            print(f"ticket {result['ticket_id']}  {payer} pays "
+                  f"{worker}  {what}  "
+                  f"price {price} Sparks  grade {result['grade']}  "
+                  f"settled {result['settled']}")
+        else:
+            print(f"ticket refused at {result.get('refused_at')}: "
+                  f"{result.get('step')}")
+        bal_b, bal_a = result["balances_before"], \
+            result["balances_after"]
+        print(f"balances: payer {bal_b['payer']}->{bal_a['payer']}  "
+              f"escrow {bal_b['escrow']}->{bal_a['escrow']}  "
+              f"worker {bal_b['worker']}->{bal_a['worker']}  "
+              f"total {bal_a['total']} conserved="
+              f"{result['conserved']}")
+        self._print_counters_balances()
+        return 0 if result["ok"] else 1
+
+    def cmd_update(self, name):
+        pkg = KNOWN_PACKAGES.get(name)
+        if pkg is None:
+            print(json.dumps({"ok": False, "reason": "unknown_package",
+                              "known": sorted(KNOWN_PACKAGES)},
+                             indent=2))
+            return 1
+        installed = self.osys.fabric.components.get(name)
+        if installed and installed["version"] == pkg["version"] \
+                and self.restored:
+            print(f"{name} {pkg['version']} already installed "
+                  f"(generation {self.osys.updater.current}); "
+                  f"nothing to do")
+            return 0
+        # Dependency precheck BEFORE registering/staging, so a
+        # refused install leaves persisted state byte-unchanged
+        # (registering + the stage alert would otherwise mutate it).
+        missing = [d for d in pkg.get("dependencies", [])
+                   if d not in self.osys.fabric.components]
+        if missing:
+            print(json.dumps(
+                {"ok": False, "reason": "missing_dependencies",
+                 "missing": missing, "package": name}, indent=2))
+            return 1
+        self.osys.updater.register_package(
+            name, pkg["version"],
+            requires_os=pkg.get("requires_os", "1.0.0"),
+            dependencies=pkg.get("dependencies", []),
+            components=pkg["components"])
+        staged = self.osys.updater.stage(name)
+        if not staged["ok"]:
+            print(json.dumps(staged, indent=2))
+            return 1
+        applied = self.osys.updater.apply()
+        print(f"update installed: {name} {pkg['version']} -> "
+              f"generation {applied['generation']} "
+              f"hash={applied['hash']} "
+              f"({applied['changelog']})")
+        self._print_counters_balances()
+        return 0
+
+    def cmd_rollback(self):
+        rolled = self.osys.updater.rollback()
+        print(json.dumps(rolled, indent=2))
+        if rolled["ok"]:
+            self._print_counters_balances()
+        return 0 if rolled["ok"] else 1
+
+    def cmd_revoke_key(self, holder, capability):
+        result = self.osys.kernel.revoke_holder_key(holder,
+                                                    capability)
+        print(f"revoke-key {holder} {capability}: {result}")
+        self._print_counters_balances()
+        return 0 if result["ok"] else 1
+
+    def cmd_reissue_key(self, holder, capability):
+        result = self.osys.kernel.reissue_key(holder, capability)
+        # never print the raw token
+        shown = {k: v for k, v in result.items() if k != "key"}
+        print(f"reissue-key {holder} {capability}: {shown} "
+              f"(fresh token issued, not shown; old tokens dead)")
+        self._print_counters_balances()
+        return 0 if result["ok"] else 1
+
+    def cmd_ideas(self, which, arg=None):
+        """Idea installs, read-only over live tenant data."""
+        import apex_ideas
+        entries = apex_ideas.load_entries(
+            str(self.tenant_dir) if self.tenant_dir.exists()
+            else str(HERE))
+        snap = self.osys.snapshot()
+        if which == "ghost":
+            result = apex_ideas.ghost_report(snap, entries)
+        elif which == "compress":
+            result = apex_ideas.compression_report(
+                entries, snap.get("alerts_active"))
+        elif which == "workspace":
+            result = apex_ideas.workspace_round(
+                apex_ideas.workspace_live_bids(snap, entries))
+        elif which == "counterfactual":
+            seq = int(arg) if arg else next(
+                (e["seq"] for e in entries
+                 if e["kind"] == "mint"), None)
+            result = apex_ideas.counterfactual(
+                entries, remove_seq=seq)
+        elif which == "delta":
+            result = apex_ideas.delta_report(entries)
+        else:
+            result = {"ok": False, "reason": "unknown_idea"}
+        print(json.dumps(result, indent=2, default=str))
+        return 0 if result.get("ok") else 1
+
+    def cmd_functions(self):
+        manifest = self.osys.functions.manifest()
+        print(json.dumps(manifest, indent=2))
+        print("known custom functions: word_stats (function.run; "
+              "ticket --tool custom_function --text ...), "
+              "seal_record (function.admin; --function "
+              "seal_record); both called through the network "
+              "door with the caller's own matching function key; "
+              "--payer outside-caller buys word_stats as the "
+              "non-citizen outside caller")
+        if manifest:
+            print("note: function code is not persisted; restored "
+                  "functions refuse until re-registered by their "
+                  "owner (function_code_not_persisted)")
+        return 0
+
+
+def _parse(argv):
+    parser = argparse.ArgumentParser(
+        prog="apex_cli.py",
+        description="Phantom Apex OS front door: auto-load on "
+                    "boot, auto-save on shutdown.")
+    parser.add_argument("--state", default=None,
+                        help="state file path (default: "
+                             f"${ENV_VAR} or {DEFAULT_STATE})")
+    parser.add_argument("--quarantine", action="store_true",
+                        help="if the state file is corrupt, rename "
+                             "it aside with a timestamp and boot "
+                             "genesis (never deletes it)")
+    parser.add_argument("--no-color", action="store_true",
+                        help="plain text displays (no ANSI)")
+    parser.add_argument("command", nargs="?", default="status",
+                        choices=["status", "left", "central",
+                                 "right", "ticket", "update",
+                                 "rollback", "functions",
+                                 "revoke-key", "reissue-key",
+                                 "ghost", "compress", "workspace",
+                                 "counterfactual", "delta"])
+    parser.add_argument("arg", nargs="?", default=None,
+                        help="package name for update")
+    parser.add_argument("--tool", default="calculate",
+                        choices=["calculate", "get_time", "get_date",
+                                 "read_text_file", "scale_image",
+                                 "list_files", "run_diagnostics",
+                                 "custom_function", "ghost_factory"],
+                        help="ticket type (default calculate)")
+    parser.add_argument("--path", default=None,
+                        help="sandbox-relative file for "
+                             "--tool read_text_file / scale_image "
+                             "input PNG, or sandbox folder for "
+                             "--tool list_files (default root)")
+    parser.add_argument("--output", default=None,
+                        help="sandbox-relative output PNG for "
+                             "--tool scale_image (must not exist)")
+    parser.add_argument("--target", default=None,
+                        help="scale target for --tool scale_image "
+                             "('2x', '0.5x', '16x16'; default 2x)")
+    parser.add_argument("--scope", default=None,
+                        help="diagnostics scope for --tool "
+                             "run_diagnostics (gate|registry|"
+                             "memory|tokenizer; default gate; "
+                             "checkpoint/router/full-suite "
+                             "refused pre-money)")
+    parser.add_argument("--function", default="word_stats",
+                        choices=["word_stats", "seal_record"],
+                        help="custom function for --tool "
+                             "custom_function (word_stats needs "
+                             "function.run, seal_record needs "
+                             "function.admin; default word_stats)")
+    parser.add_argument("--text", default=None,
+                        help="input text for --tool "
+                             "custom_function word_stats "
+                             "(default: phantom apex city "
+                             "network door open; cap 2000 chars)")
+    parser.add_argument("--holder", default="outside-caller",
+                        help="key holder for revoke-key / "
+                             "reissue-key")
+    parser.add_argument("--capability", default="network.door",
+                        help="capability for revoke-key / "
+                             "reissue-key")
+    parser.add_argument("--payer", default="phantom")
+    parser.add_argument("--worker", default="checker")
+    parser.add_argument("--expression", default="12 * 8 + 6")
+    parser.add_argument("--price", type=int, default=10)
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = _parse(list(sys.argv[1:] if argv is None else argv))
+    state_path = (args.state or os.environ.get(ENV_VAR)
+                  or str(DEFAULT_STATE))
+    cli = ApexCLI(state_path)
+    try:
+        cli.boot(quarantine=args.quarantine)
+    except BootRefused as refused:
+        print(f"BOOT REFUSED: state file {cli.state_path} is "
+              f"corrupt ({refused.result.get('reason')}). "
+              f"File left untouched. Re-run with --quarantine to "
+              f"rename it aside and boot genesis.")
+        return 3
+    color = not args.no_color and sys.stdout.isatty()
+    print(cli.banner())
+    try:
+        if args.command in ("status", "left", "central", "right"):
+            cli.cmd_display(args.command, color)
+            rc = 0
+        elif args.command == "ticket":
+            rc = cli.cmd_ticket(args.payer, args.worker,
+                                args.expression, args.price,
+                                tool=args.tool, path=args.path,
+                                output=args.output,
+                                target=args.target,
+                                scope=args.scope, text=args.text,
+                                function=args.function)
+        elif args.command == "update":
+            rc = cli.cmd_update(args.arg or "display-pack")
+        elif args.command == "rollback":
+            rc = cli.cmd_rollback()
+        elif args.command in ("ghost", "compress", "workspace",
+                              "counterfactual", "delta"):
+            rc = cli.cmd_ideas(args.command, args.arg)
+        elif args.command == "functions":
+            rc = cli.cmd_functions()
+        elif args.command == "revoke-key":
+            rc = cli.cmd_revoke_key(args.holder, args.capability)
+        elif args.command == "reissue-key":
+            rc = cli.cmd_reissue_key(args.holder,
+                                     args.capability)
+        else:                       # argparse choices guard this
+            rc = 2
+    finally:
+        saved = cli.save_if_changed()
+        if saved:
+            print(f"state saved -> {saved['path']} "
+                  f"(generation {saved['generation']}, "
+                  f"{saved['bytes']} bytes, checksum verified on "
+                  f"next boot)")
+        cli.close()
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
