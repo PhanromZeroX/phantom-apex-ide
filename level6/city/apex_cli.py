@@ -174,6 +174,56 @@ KNOWN_PACKAGES = {
              "permissions": ["syscall", "network.door",
                              "function.run", "function.admin"]}],
     },
+    # GEN 10: self-heal — daemon auto re-imports the signed
+    # bundle from APEX_BUNDLE_URL on boot (higher generation
+    # only; failures serve current state), so a wiped host
+    # recovers the home generation with no operator POST.
+    "self-heal-pack": {
+        "version": "1.0.0",
+        "dependencies": ["state-door-pack"],
+        "components": [
+            {"name": "self-heal-pack", "version": "1.0.0",
+             "interface": {"in": "env.bundle-url",
+                           "out": "adopted-generation"},
+             "permissions": ["syscall", "network.door"]},
+            {"name": "boot-reimport", "version": "1.0.0",
+             "interface": {"in": "boot+signed-bundle",
+                           "out": "boot_import-status"},
+             "permissions": ["syscall"]}],
+    },
+    # GEN 11: citizen process isolation supervisors (sealed
+    # subprocess per citizen, restart+backoff+circuit breaker)
+    # + scheduler Sparks daily budget enforcement (40/day/payer).
+    "isolation-pack": {
+        "version": "1.0.0",
+        "dependencies": ["self-heal-pack"],
+        "components": [
+            {"name": "isolation-pack", "version": "1.0.0",
+             "interface": {"in": "citizen-process",
+                           "out": "supervised-citizen"},
+             "permissions": ["syscall"]},
+            {"name": "sparks-budget", "version": "1.0.0",
+             "interface": {"in": "priced-job",
+                           "out": "routed-or-budget-refused"},
+             "permissions": ["syscall", "ledger.spend"]}],
+    },
+    # GEN 12: Live Sleep idle consolidation school (Kaream
+    # 2026-12-14) — citizens train in tiny exam-gated slices
+    # while idle, wake preempts, promotion Kaream only.
+    # live_sleep.py plans/judges; never launches training.
+    "live-sleep-pack": {
+        "version": "1.0.0",
+        "dependencies": ["isolation-pack"],
+        "components": [
+            {"name": "live-sleep-pack", "version": "1.0.0",
+             "interface": {"in": "idle-citizen+guard-feedback",
+                           "out": "exam-gated-candidate"},
+             "permissions": ["syscall"]},
+            {"name": "sleep-exam-gate", "version": "1.0.0",
+             "interface": {"in": "candidate-scores",
+                           "out": "pass-or-discard"},
+             "permissions": ["syscall"]}],
+    },
     "daemon-pack": {
         "version": "1.0.0",
         "dependencies": ["network-pack"],
