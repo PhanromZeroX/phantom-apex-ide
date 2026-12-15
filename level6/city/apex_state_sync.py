@@ -26,6 +26,7 @@ import hashlib
 import hmac
 import json
 import os
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -35,6 +36,17 @@ import apex_persist
 BUNDLE_FORMAT = "apex-state-bundle/1"
 TENANT_FILES = ("sparks_ledger.json", "registry.json",
                 "districts_board.json")
+
+# Pinned bundle-signing public key (RSA-3072, e=65537). The private
+# half lives only at home (~/.ssh/apex_sync_signing.pem, never in
+# code/bundle/chat), so a hosted daemon can verify home-signed
+# bundles with NO shared secret to copy over -- the shared-secret
+# copy is what kept breaking hosted adoption (GEN11, GEN12).
+# Public key only: safe to publish with the daemon code.
+PINNED_PUBLIC_KEY = (4790761238515806447937438511478011902584570842665879848237103268548933039866529150138406899804980577931097539510914435558726015081668063218160882233992360259412081820672892376022249142960987644443377324324319833364175887345193954040400719646538517174559472451705872793376808830883374113744904701262591249064362901763685235013744670469957573519248322389628450669722220943525656129277638767968626610553574138632809991158157574131841866293975160219591330081582465259259456387494181577144773453791518263201491712729587494876552182712285124947010864435314507705191573577964831979540446904907766912427665518174651222833909481338773733978398250121344650935784918268579039633352398377740013605591167377696833488518090778725665047605062966430561034430109687851577308084523466119198797985377945845910199112619938925325461192030951836133809947920945516670560086926196254440903611682511616380899128913418902057500805578218486503552865819, 65537)
+RSA_ALG = "rsa-sha256-pkcs1v15"
+_SHA256_DIGESTINFO = bytes.fromhex(
+    "3031300d060960864801650304020105000420")
 
 
 def _canonical(obj):
@@ -46,16 +58,57 @@ def _sign(payload, key):
                     hashlib.sha256).hexdigest()
 
 
+def _rsa_verify(payload, signature_hex):
+    """RSASSA-PKCS1-v1_5 / SHA-256 verify against the pinned
+    public key, stdlib only (pow with public exponent)."""
+    n, e = PINNED_PUBLIC_KEY
+    try:
+        sig = int(signature_hex or "", 16)
+    except (TypeError, ValueError):
+        return False
+    if not 0 < sig < n:
+        return False
+    k = (n.bit_length() + 7) // 8
+    em = pow(sig, e, n).to_bytes(k, "big")
+    digest = hashlib.sha256(_canonical(payload)).digest()
+    tail = b"\x00" + _SHA256_DIGESTINFO + digest
+    if len(em) < len(tail) + 11:
+        return False
+    expected = (b"\x00\x01" + b"\xff" * (len(em) - len(tail) - 2)
+                + tail)
+    return hmac.compare_digest(em, expected)
+
+
+def _rsa_sign(payload, private_key_path):
+    """Sign at home with openssl; private key never leaves home."""
+    out = subprocess.run(
+        ["openssl", "dgst", "-sha256", "-sign",
+         str(private_key_path)],
+        input=_canonical(payload), capture_output=True,
+        timeout=30)
+    if out.returncode != 0 or not out.stdout:
+        return None
+    return out.stdout.hex()
+
+
 def tenant_dir_for(state_path):
     state_path = Path(state_path)
     return state_path.parent / (state_path.stem + "_tenant")
 
 
-def export_bundle_dict(state_path, key):
-    """Signed bundle as a dict (daemon GET /state/export)."""
-    if not key:
+def export_bundle_dict(state_path, key=None,
+                       private_key_path=None):
+    """Signed bundle as a dict (daemon GET /state/export).
+
+    Signing, in order: RSA private key file (home export; host
+    verifies with the pinned public key, no shared secret), else
+    APEX_SYNC_PRIVATE_KEY_FILE env, else HMAC sync key."""
+    private_key_path = (private_key_path or os.environ.get(
+        "APEX_SYNC_PRIVATE_KEY_FILE") or None)
+    if not key and not private_key_path:
         return {"ok": False, "reason": "sync_key_required",
-                "hint": "set APEX_SYNC_KEY"}
+                "hint": "set APEX_SYNC_KEY or "
+                        "APEX_SYNC_PRIVATE_KEY_FILE"}
     state_path = Path(state_path)
     if not state_path.exists():
         return {"ok": False, "reason": "no_state_file",
@@ -83,18 +136,31 @@ def export_bundle_dict(state_path, key):
         "state_doc": state_doc,
         "tenant_files": files,
     }
-    bundle = {"payload": payload,
-              "sha256": hashlib.sha256(
-                  _canonical(payload)).hexdigest(),
-              "signature": _sign(payload, key)}
+    if private_key_path:
+        signature = _rsa_sign(payload, private_key_path)
+        if not signature:
+            return {"ok": False, "reason": "rsa_sign_failed",
+                    "hint": "check APEX_SYNC_PRIVATE_KEY_FILE"}
+        bundle = {"payload": payload,
+                  "sha256": hashlib.sha256(
+                      _canonical(payload)).hexdigest(),
+                  "signature_alg": RSA_ALG,
+                  "signature": signature}
+    else:
+        bundle = {"payload": payload,
+                  "sha256": hashlib.sha256(
+                      _canonical(payload)).hexdigest(),
+                  "signature": _sign(payload, key)}
     return {"ok": True, "bundle": bundle,
             "generation": generation,
             "tenant_files": files,
             "sha256": bundle["sha256"]}
 
 
-def export_bundle(state_path, out_path, key):
-    made = export_bundle_dict(state_path, key)
+def export_bundle(state_path, out_path, key=None,
+                  private_key_path=None):
+    made = export_bundle_dict(state_path, key,
+                              private_key_path)
     if not made.get("ok"):
         return made
     bundle = made["bundle"]
@@ -146,7 +212,7 @@ def _atomic_write(path, text):
         raise
 
 
-def import_bundle(bundle_path, state_path, key):
+def import_bundle(bundle_path, state_path, key=None):
     bundle_path = Path(bundle_path)
     try:
         bundle = json.loads(bundle_path.read_text())
@@ -156,10 +222,16 @@ def import_bundle(bundle_path, state_path, key):
     return import_bundle_dict(bundle, state_path, key)
 
 
-def import_bundle_dict(bundle, state_path, key):
+def import_bundle_dict(bundle, state_path, key=None):
     """Verify + adopt a signed bundle dict (daemon POST
-    /state/import). Same refusals, nothing written on refusal."""
-    if not key:
+    /state/import). Same refusals, nothing written on refusal.
+    RSA bundles verify against the pinned public key and need no
+    shared secret; legacy HMAC bundles still need the sync key."""
+    alg = bundle.get("signature_alg") if isinstance(
+        bundle, dict) else None
+    if alg not in (None, RSA_ALG):
+        return {"ok": False, "reason": "signature_alg_unknown"}
+    if alg is None and not key:
         return {"ok": False, "reason": "sync_key_required",
                 "hint": "set APEX_SYNC_KEY"}
     state_path = Path(state_path)
@@ -175,8 +247,13 @@ def import_bundle_dict(bundle, state_path, key):
             bundle.get("sha256"):
         return {"ok": False, "reason": "bundle_hash_mismatch",
                 "hint": "bundle was tampered with; refusing"}
-    if not hmac.compare_digest(_sign(payload, key),
-                               bundle.get("signature") or ""):
+    if alg == RSA_ALG:
+        verified = _rsa_verify(payload,
+                               bundle.get("signature"))
+    else:
+        verified = hmac.compare_digest(
+            _sign(payload, key), bundle.get("signature") or "")
+    if not verified:
         return {"ok": False, "reason": "bad_signature",
                 "hint": "wrong sync key or forged bundle"}
     state_doc = payload.get("state_doc") or {}

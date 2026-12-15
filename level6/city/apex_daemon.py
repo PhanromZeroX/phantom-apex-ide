@@ -48,6 +48,15 @@ is ever in code; the key comes from the host environment.
 Bind: APEX_DAEMON_HOST (default 0.0.0.0 for hosts) and PORT
 (Render convention) or APEX_DAEMON_PORT (default 8765).
 State: APEX_OS_STATE or --state, default apex_state.json here.
+Boot re-import (self-heal): if APEX_BUNDLE_URL is set, the daemon
+fetches that signed bundle at boot through the exact
+/state/import-url guards (https only, 4MiB cap, no redirects,
+APEX_SYNC_KEY signature, generation must be HIGHER — equal /
+rollback refused) and adopts it before serving. Any failure
+(fetch, signature, rollback, missing sync key) is logged and
+the daemon still serves its current state; no env = no-op.
+Outcome is in /status as boot_import + audit counters. The
+bundle URL itself is never logged or served (host only).
 The daemon boots through apex_cli's auto-load (corrupt state =
 refuse to start, never overwrite) and then disables saving:
 read-only means the state file is never rewritten by serving.
@@ -83,6 +92,7 @@ import apex_persist
 import apex_state_sync
 
 HEARTBEAT_FRESH_SECONDS = 10
+_UNSET = object()  # arg not passed -> read env; None/"" = off
 
 
 def heartbeat_path(state_path):
@@ -179,18 +189,27 @@ class ApexDaemon:
     def __init__(self, state_path, host="0.0.0.0", port=8765,
                  api_key=None, write_enabled=False,
                  rate_limit_per_minute=10,
-                 allow_test_sabotage=False, sync_key=None,
-                 fetch_bundle=None):
+                 allow_test_sabotage=False, sync_key=_UNSET,
+                 fetch_bundle=None, bundle_url=_UNSET):
         # allow_test_sabotage: local tests only, never set by main();
         # lets a test prove verification-failure refund over HTTP.
         # fetch_bundle: test seam for /state/import-url (callable
         # url -> bytes); main() always uses fetch_bundle_url.
+        # sync_key / bundle_url: _UNSET reads APEX_SYNC_KEY /
+        # APEX_BUNDLE_URL from env (boot self-heal); explicit
+        # None/"" disables. main() passes env values explicitly.
         self.allow_test_sabotage = allow_test_sabotage
         self.fetch_bundle = fetch_bundle or fetch_bundle_url
         self.state_path = Path(state_path)
         self.host, self.port = host, port
         self.api_key = api_key or None
+        if sync_key is _UNSET:
+            sync_key = os.environ.get("APEX_SYNC_KEY")
         self.sync_key = sync_key or None
+        if bundle_url is _UNSET:
+            bundle_url = os.environ.get("APEX_BUNDLE_URL")
+        self.bundle_url = (str(bundle_url).strip()
+                           if bundle_url else None) or None
         self.write_enabled = bool(write_enabled)
         self.rate_limit = rate_limit_per_minute
         self._rate = {}          # ip -> [timestamps]
@@ -202,7 +221,10 @@ class ApexDaemon:
                       "state_import_refused": 0,
                       "state_import_url_requests": 0,
                       "state_import_url_refused": 0,
-                      "state_exports": 0}
+                      "state_exports": 0,
+                      "boot_import_attempts": 0,
+                      "boot_imports": 0,
+                      "boot_import_refused": 0}
         self.cli = apex_cli.ApexCLI(self.state_path)
         self.cli.boot()                      # corrupt = refuse
         # read-only unless write mode explicitly enabled
@@ -212,6 +234,61 @@ class ApexDaemon:
         self.started_at = time.time()
         self._stop = threading.Event()
         self.httpd = None
+        self.boot_import = {"attempted": False, "ok": False,
+                            "reason": "no_bundle_url",
+                            "generation": self.osys.updater.current}
+        if self.bundle_url:
+            self._boot_reimport()
+
+    def _boot_reimport(self):
+        """Boot self-heal: APEX_BUNDLE_URL set -> fetch + adopt
+        via the exact /state/import-url path (guards, signature,
+        higher-generation-only). Never raises: any failure logs
+        honestly and the daemon serves its current state."""
+        before = self.osys.updater.current
+        host = urllib.parse.urlparse(self.bundle_url).hostname
+        self.audit["boot_import_attempts"] += 1
+        try:
+            code, out = self.import_state_url(
+                {"url": self.bundle_url})
+        except Exception as exc:  # fetcher/import blew up
+            code, out = 0, {"ok": False,
+                            "reason": "boot_import_failed",
+                            "error": f"{type(exc).__name__}: {exc}"}
+            try:
+                self._reload()  # serve whatever state file holds
+            except Exception:
+                pass  # keep prior in-memory OS
+        error = out.get("error")
+        if error and self.bundle_url in str(error):
+            error = str(error).replace(self.bundle_url,
+                                       "<bundle-url>")
+        adopted = bool(out.get("ok")) and code == 200
+        self.boot_import = {
+            "attempted": True, "ok": adopted,
+            "adopted": adopted,
+            "reason": None if adopted else out.get("reason"),
+            "error": error,
+            "source": "boot-bundle-url", "url_host": host,
+            "generation_before": before,
+            "generation": self.osys.updater.current,
+            "bundle_generation": out.get("bundle_generation",
+                                         out.get("generation")
+                                         if adopted else None),
+            "fetched_bytes": out.get("fetched_bytes")}
+        if adopted:
+            self.audit["boot_imports"] += 1
+            print(f"apex daemon boot re-import: adopted "
+                  f"generation {before} -> "
+                  f"{self.osys.updater.current} from {host}",
+                  flush=True)
+        else:
+            self.audit["boot_import_refused"] += 1
+            print(f"apex daemon boot re-import FAILED "
+                  f"({self.boot_import['reason']}"
+                  f"{': ' + str(error) if error else ''}); "
+                  f"serving current generation "
+                  f"{self.osys.updater.current}", flush=True)
 
     # ------------------------------------------------------------ data
     def status(self):
@@ -236,6 +313,7 @@ class ApexDaemon:
             "network": snap["network"],
             "daemon": daemon_status(self.state_path),
             "write_enabled": self.write_enabled,
+            "boot_import": dict(self.boot_import),
             "audit": dict(self.audit),
             "keys": {"expired": self.osys.kernel.keys_expired,
                      "rotated": self.osys.kernel.keys_rotated},
@@ -471,20 +549,20 @@ class ApexDaemon:
 
     def import_state(self, body):
         """POST /state/import: operator-gated in handler; here the
-        APEX_SYNC_KEY signature + generation rollback checks run
-        inside apex_state_sync before anything writes. On adopt,
-        OS reloads in-process so status/tickets continue at the
-        imported generation without a restart."""
-        if not self.sync_key:
-            self.audit["state_import_refused"] += 1
-            return 503, {"ok": False,
-                         "reason": "sync_key_required",
-                         "hint": "set APEX_SYNC_KEY on host"}
+        signature + generation rollback checks run inside
+        apex_state_sync before anything writes. RSA bundles
+        verify against the pinned public key (no shared secret
+        on the host); legacy HMAC bundles need APEX_SYNC_KEY.
+        On adopt, OS reloads in-process so status/tickets
+        continue at the imported generation without a restart."""
         bundle = body.get("bundle", body)
         if not isinstance(bundle, dict):
             self.audit["state_import_refused"] += 1
             return 400, {"ok": False, "reason": "bad_bundle"}
         with self._lock:
+            # Old in-memory OS must never auto-save over the
+            # imported state at process exit.
+            self.cli._save_disabled = True
             try:
                 self.cli.close()
             except Exception:
@@ -524,9 +602,8 @@ class ApexDaemon:
                           "generation": self.osys.updater.current,
                           "audit": dict(self.audit), **extra}
 
-        if not self.sync_key:
-            return refuse(503, "sync_key_required",
-                          hint="set APEX_SYNC_KEY on host")
+        # No sync-key gate here: RSA bundles need none, and
+        # apex_state_sync refuses legacy HMAC bundles without it.
         url = body.get("url")
         # Scheme/shape check here too, so a monkeypatched/test
         # fetcher can never smuggle http past the door.
@@ -780,7 +857,9 @@ def main(argv=None):
     daemon = ApexDaemon(args.state, host=args.host, port=args.port,
                         api_key=os.environ.get("APEX_DAEMON_KEY"),
                         write_enabled=args.write,
-                        sync_key=os.environ.get("APEX_SYNC_KEY"))
+                        sync_key=os.environ.get("APEX_SYNC_KEY"),
+                        bundle_url=os.environ.get(
+                            "APEX_BUNDLE_URL"))
 
     def _sigterm(_sig, _frame):
         threading.Thread(target=daemon.shutdown, daemon=True).start()
