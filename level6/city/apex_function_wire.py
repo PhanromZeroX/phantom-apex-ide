@@ -209,6 +209,8 @@ class FunctionWire(apex_diag_wire.DiagWire):
         net_before = dict(snap_before["network"])
 
         def finish(result):
+            if not result.get("ok") and "routed" in events:
+                osys.aios.budget_release(payer, price)
             snap_after = osys.snapshot()
             after = counters(snap_after)
             result["before"] = before

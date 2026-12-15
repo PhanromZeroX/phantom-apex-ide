@@ -105,6 +105,8 @@ class HubWire:
         before = counters(osys.snapshot())
 
         def finish(result):
+            if not result.get("ok") and "routed" in events:
+                osys.aios.budget_release(requester, price)
             after = counters(osys.snapshot())
             result["before"] = before
             result["after"] = after

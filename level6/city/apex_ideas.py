@@ -63,91 +63,76 @@ def state_hash(obj):
 
 # ------------------------------------------------------------- a) Ghost City
 class GhostCity:
-    """What-if simulator over a COPY of city state.
+    """What-if simulator over a COPY of city state (ghost_engine).
 
-    Copies jobs/Sparks/tools/laws/counters — never citizen brains.
-    Plans run only in the ghost; weaknesses come back as Factory
-    exam/lesson candidates. Real state is never mutated (the ghost
-    holds a deep copy; callers can hash-verify)."""
+    Copies balances/escrow/citizens+districts/tools (registry +
+    AIOS + functions)/jobs board/laws/budget/revoked keys/
+    generation/components — never citizen brains. Plans run only
+    in the ghost (ghost_engine.GhostEngine: tools+permissions,
+    escrow holds, daily Sparks budget, standing laws, component/
+    generation); weaknesses come back structured with exam
+    candidates {weakness, subject, source_step} selecting a real
+    Factory foundry subject. Real state is never mutated (deep
+    copy; callers hash-verify)."""
 
     def __init__(self, snapshot, entries):
+        import ghost_engine
         city = snapshot.get("city", {})
+        kernel = snapshot.get("kernel", {})
+        aios = snapshot.get("aios", {})
         bal, escrow = replay_balances(entries)
         self.state = {
             "balances": bal,
             "escrow_open": escrow,
-            "citizens": [c["id"] for c in city.get("citizens") or []],
+            "citizens": copy.deepcopy(city.get("citizens") or []),
+            "tools": copy.deepcopy(city.get("tools") or []),
             "tools_registered": city.get("tools_registered"),
-            "jobs": city.get("jobs"),
-            "laws": list(snapshot.get("kernel", {}).get("laws", [])),
+            "aios_tools": dict(aios.get("tools") or {}),
+            "functions": copy.deepcopy(
+                snapshot.get("functions", {}).get("registered")
+                or {}),
+            "districts": copy.deepcopy(city.get("districts") or []),
+            "jobs": copy.deepcopy(city.get("jobs_board") or []),
+            "jobs_count": city.get("jobs"),
+            "laws": list(kernel.get("laws", [])),
+            "revoked_keys": copy.deepcopy(
+                kernel.get("revoked_keys") or []),
+            "budget": copy.deepcopy(aios.get("budget") or {}),
+            "sparks_cap": kernel.get("sparks_cap"),
+            "sparks_minted": kernel.get("sparks_minted"),
             "generation": snapshot.get("generation"),
-            "components": sorted(snapshot.get("fabric", {})
-                                 .get("components", {})),
+            "components": copy.deepcopy(
+                snapshot.get("fabric", {}).get("components", {})),
         }
-        self.source_hash = state_hash(self.state)
+        self.engine = ghost_engine.GhostEngine(self.state)
+        self.source_hash = self.engine.source_hash
 
     def run_plan(self, plan):
-        """plan: [{payer, worker, price, tool, fail?}, ...]"""
-        ghost = copy.deepcopy(self.state)
-        weaknesses, steps = [], []
-        for i, step in enumerate(plan):
-            payer, worker = step.get("payer"), step.get("worker")
-            price = int(step.get("price", 0))
-            bal = ghost["balances"]
-            problems = []
-            if ghost["citizens"] and payer not in ghost["citizens"] \
-                    and payer != "outside-caller":
-                problems.append(f"unknown payer {payer!r}")
-            if ghost["citizens"] and worker not in ghost["citizens"]:
-                problems.append(f"worker {worker!r} is not a citizen")
-            if bal.get(payer, 0) < price:
-                problems.append(
-                    f"insufficient Sparks: {payer} holds "
-                    f"{bal.get(payer, 0)}, price {price}")
-            if problems:
-                weaknesses.append({"step": i, "problems": problems,
-                                   "exam_candidate":
-                                   f"ghost plan step {i}: "
-                                   + "; ".join(problems)})
-                steps.append({"step": i, "ok": False,
-                              "problems": problems})
-                continue
-            bal[payer] = bal.get(payer, 0) - price
-            if step.get("fail"):
-                # failed delivery: escrow refunds payer in ghost too
-                bal[payer] += price
-                weaknesses.append({
-                    "step": i,
-                    "problems": ["delivery failed in ghost; "
-                                 "escrow refunded"],
-                    "exam_candidate":
-                    f"verify-before-pay drill for {step.get('tool')}"})
-                steps.append({"step": i, "ok": False,
-                              "refunded": price})
-            else:
-                bal[worker] = bal.get(worker, 0) + price
-                steps.append({"step": i, "ok": True, "paid": price})
-        return {"ok": True, "ghost_balances": ghost["balances"],
-                "steps": steps, "weaknesses": weaknesses,
-                "exam_candidates": [w["exam_candidate"]
-                                    for w in weaknesses],
-                "source_hash": self.source_hash,
-                "note": "ghost copy only; real state untouched, "
-                        "no citizen brains copied"}
+        return self.engine.run_plan(plan)
+
+    def compare_plans(self, plans):
+        return self.engine.compare_plans(plans)
 
 
-def ghost_report(snapshot, entries, plan=None):
+def ghost_report(snapshot, entries, plan=None, plans=None):
     ghost = GhostCity(snapshot, entries)
+    if plans is not None:
+        return ghost.compare_plans(plans)
     if plan is None:
-        # Default live plan: cheapest citizen pays checker 5 for
-        # calculate — derived from real balances, not invented.
+        # Default live plan: a citizen with >=5 Sparks pays
+        # another citizen 5 for a tool in the worker's districts
+        # — derived from real balances/registry, not invented.
         bal = ghost.state["balances"]
-        citizens = [c for c in ghost.state["citizens"]
-                    if bal.get(c, 0) >= 5]
+        citizens = [c["id"] for c in ghost.state["citizens"]
+                    if bal.get(c["id"], 0) >= 5]
         payer = citizens[0] if citizens else "phantom"
         worker = "checker" if payer != "checker" else "phantom"
+        allowed = ghost.engine._district_tools(ghost.state, worker)
+        tool = "calculate"
+        if allowed is not None and tool not in allowed:
+            tool = sorted(allowed)[0] if allowed else "calculate"
         plan = [{"payer": payer, "worker": worker, "price": 5,
-                 "tool": "calculate"}]
+                 "tool": tool}]
     return ghost.run_plan(plan)
 
 

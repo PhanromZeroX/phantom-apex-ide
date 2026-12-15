@@ -53,17 +53,21 @@ finally path and is also registered with atexit, so an early
 exit still saves a changed state. A failed (corrupt) boot
 disables saving entirely — it can never overwrite the evidence.
 
-Honest limits: nine ticket types (calculate, get_time, get_date,
+Honest limits: ticket types (calculate, get_time, get_date,
 read_text_file, scale_image, list_files, run_diagnostics,
 custom_function word_stats/seal_record via network door,
-outside-caller word_stats purchase),
+outside-caller word_stats purchase, phantom_brain — the R53
+graduated brain answering ticket text through the hub doorway,
+home-only under the project venv interpreter; the ask command is
+the same ticket free, checker -> phantom at price 0),
 in-process runtime,
 code (laws/component entrypoints/custom functions) is metadata
 across restart and must be re-registered by its owner, ticket
 money runs on the tenant ledger beside the state file (real
 sparks.py logic; genesis seed is a real capped mint, announced,
 only when that tenant ledger is empty). No training, no
-checkpoints, no mutation.
+mutation; the only checkpoint loaded is R53's weights-only
+sibling, verified, on the phantom_brain ticket path.
 """
 
 import argparse
@@ -224,6 +228,150 @@ KNOWN_PACKAGES = {
                            "out": "pass-or-discard"},
              "permissions": ["syscall"]}],
     },
+    # GEN 13: Memory Keeper permanent tool hookup (graduated
+    # brain+tools, Kaream 2026-12-14). keeper_tools.py registry +
+    # teacher selector feeds keeper_brain_desk; Form Guard exit;
+    # tool-selection taught only in Live Sleep slices, exam-gated.
+    "keeper-tools-pack": {
+        "version": "1.0.0",
+        "dependencies": ["live-sleep-pack"],
+        "components": [
+            {"name": "keeper-tools-pack", "version": "1.0.0",
+             "interface": {"in": "keeper-ticket",
+                           "out": "tool-fed-brain-reply"},
+             "permissions": ["syscall", "tool.call"]},
+            {"name": "keeper-form-guard", "version": "1.0.0",
+             "interface": {"in": "brain-reply+store",
+                           "out": "guarded-reply"},
+             "permissions": ["syscall"]},
+            {"name": "tool-selection-school", "version": "1.0.0",
+             "interface": {"in": "idle-keeper+slice-curriculum",
+                           "out": "exam-gated-candidate"},
+             "permissions": ["syscall"]}],
+    },
+    # GEN 14: algorithm takes the Memory Keeper desk job
+    # (Kaream 2026-12-15); she stays graduated citizen off-duty,
+    # brain/checkpoint intact, training closed. Mechanical desk
+    # (420/420 router) + Form Guard is authoritative.
+    "keeper-mechanical-desk-pack": {
+        "version": "1.0.0",
+        "dependencies": ["keeper-tools-pack"],
+        "components": [
+            {"name": "keeper-mechanical-desk-pack", "version": "1.0.0",
+             "interface": {"in": "keeper-ticket",
+                           "out": "mechanical-guarded-reply"},
+             "permissions": ["syscall", "tool.call"]},
+            {"name": "keeper-citizen-offduty", "version": "1.0.0",
+             "interface": {"in": "citizen-record",
+                           "out": "graduated-off-duty"},
+             "permissions": ["syscall"]}],
+    },
+    # GEN 15: Keeper city archivist/narrator (Kaream third option,
+    # 2026-12-15) — she narrates what's stored from desk outputs
+    # only; algorithm desk stays source of truth; citations
+    # guard-checked; brain untouched, training closed.
+    "keeper-archivist-pack": {
+        "version": "1.0.0",
+        "dependencies": ["keeper-mechanical-desk-pack"],
+        "components": [
+            {"name": "keeper-archivist-pack", "version": "1.0.0",
+             "interface": {"in": "desk-records",
+                           "out": "guarded-narration"},
+             "permissions": ["syscall"]},
+            {"name": "keeper-citation-guard", "version": "1.0.0",
+             "interface": {"in": "narration+store",
+                           "out": "citations-verified-or-blocked"},
+             "permissions": ["syscall"]}],
+    },
+    # GEN 16: Factory finish (Kaream 2026-12-15) — jobs 1-20
+    # as equipment, never citizens: jobs 3-7 built
+    # (factory_floor.py), Factory+Spice+Engine+ImprovementLoop
+    # wired as CLI ticket tools on tenant ledgers, foundry
+    # answers/fingerprints persisted, inspect-on-cast, learner
+    # slots 15-17 honest future-citizen slots. No training, no
+    # hosted push; balances/ledger preserved by free proof.
+    "factory-floor-pack": {
+        "version": "1.0.0",
+        "dependencies": ["keeper-archivist-pack"],
+        "components": [
+            {"name": "factory-floor-pack", "version": "1.0.0",
+             "interface": {"in": "factory-ticket",
+                           "out": "graded-receipt"},
+             "permissions": ["syscall", "tool.call",
+                             "ledger.spend"]},
+            {"name": "repair-bay", "version": "1.0.0",
+             "interface": {"in": "learn-rows",
+                           "out": "diagnosis-report"},
+             "permissions": ["syscall"]},
+            {"name": "continuing-ed", "version": "1.0.0",
+             "interface": {"in": "idle-citizen",
+                           "out": "top-up-plan-only"},
+             "permissions": ["syscall"]},
+            {"name": "data-refinery", "version": "1.0.0",
+             "interface": {"in": "jsonl-rows",
+                           "out": "cleaned-rows+md5"},
+             "permissions": ["syscall"]},
+            {"name": "husk-shop", "version": "1.0.0",
+             "interface": {"in": "body-plan-request",
+                           "out": "spec-under-19.2m-cap"},
+             "permissions": ["syscall"]},
+            {"name": "equipment-forge", "version": "1.0.0",
+             "interface": {"in": "guard-spec",
+                           "out": "conformance-verdict"},
+             "permissions": ["syscall"]},
+            {"name": "spice-layer", "version": "1.0.0",
+             "interface": {"in": "spice-ticket",
+                           "out": "graded-receipt"},
+             "permissions": ["syscall", "tool.call"]},
+            {"name": "engine-room", "version": "1.0.0",
+             "interface": {"in": "engine-task",
+                           "out": "judged-run+honest-slots"},
+             "permissions": ["syscall", "tool.call"]},
+            {"name": "improvement-loop", "version": "1.0.0",
+             "interface": {"in": "learn-ledgers",
+                           "out": "cycle-report"},
+             "permissions": ["syscall", "tool.call"]}],
+    },
+    # GEN 17: Ghost City Engine finish (Kaream 2026-12-15) —
+    # full ghost simulation (tools+permissions, escrow holds,
+    # daily Sparks budget, standing laws, components/generation),
+    # multi-plan compare, structured candidates selecting the
+    # Factory foundry subject, inspector-gated lesson press,
+    # CLI --plan, tenant ghost-run ledger. Equipment, no
+    # training, no hosted push; balances preserved by free proof.
+    "ghost-engine-pack": {
+        "version": "1.0.0",
+        "dependencies": ["factory-floor-pack"],
+        "components": [
+            {"name": "ghost-engine-pack", "version": "1.0.0",
+             "interface": {"in": "ghost-plan(s)+snapshot",
+                           "out": "ranked-weaknesses+exam+lessons"},
+             "permissions": ["syscall", "tool.call",
+                             "ledger.spend"]},
+            {"name": "ghost-city", "version": "2.0.0",
+             "interface": {"in": "snapshot+ledger+plan",
+                           "out": "structured-candidates"},
+             "permissions": ["syscall", "tool.call"]}],
+    },
+    # GEN 18: Phantom brain wired into city tickets (Kaream
+    # 2026-12-15, finish the installs = fresh Proceed for the
+    # checkpoint load). R53 graduated brain+lock, home-only:
+    # the checkpoint lives on this machine, the brain path runs
+    # under the project venv interpreter, and nothing is pushed
+    # to the hosted daemon. Same-named component for idempotency.
+    "phantom-brain-pack": {
+        "version": "1.0.0",
+        "dependencies": ["ghost-engine-pack"],
+        "components": [
+            {"name": "phantom-brain-pack", "version": "1.0.0",
+             "interface": {"in": "ticket-text",
+                           "out": "guarded-reply"},
+             "permissions": ["syscall", "tool.call"]},
+            {"name": "phantom-brain", "version": "1.0.0",
+             "interface": {"in": "ticket-text",
+                           "out": "guarded-reply"},
+             "permissions": ["syscall", "tool.call"]}],
+    },
     "daemon-pack": {
         "version": "1.0.0",
         "dependencies": ["network-pack"],
@@ -248,6 +396,52 @@ class BootRefused(Exception):
     def __init__(self, result):
         super().__init__(result.get("reason", "boot_refused"))
         self.result = result
+
+
+FACTORY_TOOLS = (
+    "exam", "lesson_press", "repair_bay", "continuing_ed",
+    "data_refinery", "husk_shop", "equipment_forge", "quest",
+    "arena", "event_maker", "news_press", "workshop_demos",
+    "morale_keeper", "engine_run", "improvement_cycle")
+
+
+def _factory_summary(tool, result):
+    """One-line honest summary of a Factory floor result."""
+    if isinstance(result, list):
+        return f"{len(result)} lesson(s) pressed"
+    if not isinstance(result, dict):
+        return repr(result)
+    if tool == "exam":
+        return repr(result)
+    if not result.get("ok", True) and result.get("status"):
+        return f"refused {result['status']}: {result.get('error')}"
+    keys = {
+        "repair_bay": ("status", "verified_rows", "fingerprint"),
+        "continuing_ed": ("citizen", "plan_only",
+                          "launches_training"),
+        "data_refinery": ("kept_count", "dropped_count",
+                          "dataset_md5"),
+        "husk_shop": ("name", "params", "cap", "spec_only"),
+        "equipment_forge": ("approved", "guard_count",
+                            "fingerprint"),
+        "quest": ("quest",),
+        "arena": ("match",),
+        "event_maker": ("event",),
+        "news_press": ("counts",),
+        "workshop_demos": ("demo",),
+        "morale_keeper": ("suggested_difficulty", "standing"),
+        "engine_run": ("status", "grade", "proposal"),
+        "improvement_cycle": ("cycle",),
+    }.get(tool, ())
+    shown = {}
+    for key in keys:
+        value = result.get(key)
+        if key == "cycle" and isinstance(value, dict):
+            value = {k: value.get(k) for k in
+                     ("cycle_id", "status", "verified_rows",
+                      "spent", "verdict")}
+        shown[key] = value
+    return repr(shown)
 
 
 class ApexCLI:
@@ -339,10 +533,12 @@ class ApexCLI:
         import apex_date_wire
         import apex_file_wire
         import apex_function_wire
+        import apex_factory_floor_wire
         import apex_ghost_factory_wire
+        import apex_phantom_brain_wire
         import apex_time_wire
         import apex_write_wire
-        wire = apex_ghost_factory_wire.GhostFactoryWire(
+        wire = apex_phantom_brain_wire.PhantomBrainWire(
             workdir=str(self.tenant_dir))
         # The wire built its own fresh ApexOS; load the booted
         # state into it so this process continues the city's
@@ -378,6 +574,10 @@ class ApexCLI:
         wire.osys.aios.register_tool(
             apex_ghost_factory_wire.LABEL_GHOST_FACTORY,
             "tool.call")
+        for label in apex_factory_floor_wire.TOOL_LABELS.values():
+            wire.osys.aios.register_tool(label, "tool.call")
+        wire.osys.aios.register_tool(
+            apex_phantom_brain_wire.LABEL_BRAIN, "tool.call")
         self.osys = wire.osys
         self.wire = wire
         return wire
@@ -423,7 +623,7 @@ class ApexCLI:
     def cmd_ticket(self, payer, worker, expression, price,
                    tool="calculate", path=None, output=None,
                    target=None, scope=None, text=None,
-                   function="word_stats"):
+                   function="word_stats", plan=None, plans=None):
         wire = self._citizen_wire()
         import sparks
         if not sparks.supply_report()["minted_total"]:
@@ -431,18 +631,47 @@ class ApexCLI:
             # announced — never silent money.
             print("genesis seed (empty tenant ledger):",
                   wire.seed("phantom", 25), wire.seed("checker", 5))
-        if tool == "ghost_factory":
+        if tool == "phantom_brain":
+            # Phantom is the brain, so he is the worker; the CLI
+            # defaults (phantom pays checker) swap for this tool.
+            if payer == "phantom" and worker == "checker":
+                payer, worker = "checker", "phantom"
+            result = wire.route_phantom_brain_ticket(
+                text or "", payer=payer, worker=worker,
+                price=price)
+            brain = result.get("result") or {}
+            tools_used = [c.get("tool") for c in
+                          brain.get("tool_calls") or []]
+            what = (f"phantom_brain[{brain.get('status')}] "
+                    f"reply={brain.get('reply')!r} "
+                    f"tools={tools_used} "
+                    f"{brain.get('seconds')}s "
+                    f"{brain.get('tokens_per_second')} tok/s")
+        elif tool in FACTORY_TOOLS:
+            result = wire.route_factory_ticket(
+                tool, payer=payer, worker=worker, price=price)
+            what = (f"{tool} -> "
+                    f"{_factory_summary(tool, result.get('result'))}")
+        elif tool == "ghost_factory":
             result = wire.route_ghost_factory_ticket(
-                payer=payer, worker=worker, price=price)
+                payer=payer, worker=worker, price=price,
+                plan=plan, plans=plans)
             res = result.get("result") or {}
             exam = res.get("exam") or {}
+            comparison = res.get("comparison") or {}
             what = (f"ghost_factory steps="
                     f"{len(res.get('ghost_steps') or [])} "
                     f"candidates="
                     f"{len(res.get('exam_candidates') or [])} "
-                    f"exam {exam.get('prompt')!r} -> "
+                    f"winner={comparison.get('winner')} "
+                    f"exam[{exam.get('subject')}] "
+                    f"{exam.get('prompt')!r} -> "
                     f"{exam.get('answer')} "
-                    f"passed={exam.get('passed')}")
+                    f"passed={exam.get('passed')} "
+                    f"lessons_pressed="
+                    f"{len(res.get('lessons_pressed') or [])} "
+                    f"ghost_run="
+                    f"{(res.get('ghost_run_persisted') or {}).get('run_id')}")
         elif tool == "custom_function":
             import apex_admin_wire
             import apex_function_wire
@@ -544,6 +773,9 @@ class ApexCLI:
         else:
             print(f"ticket refused at {result.get('refused_at')}: "
                   f"{result.get('step')}")
+            if tool == "phantom_brain":
+                # The brain's honest refusal / cap reply, verbatim.
+                print(f"  {what}")
         bal_b, bal_a = result["balances_before"], \
             result["balances_after"]
         print(f"balances: payer {bal_b['payer']}->{bal_a['payer']}  "
@@ -626,15 +858,43 @@ class ApexCLI:
         self._print_counters_balances()
         return 0 if result["ok"] else 1
 
-    def cmd_ideas(self, which, arg=None):
-        """Idea installs, read-only over live tenant data."""
+    def cmd_ideas(self, which, arg=None, plan=None, plans=None):
+        """Idea installs over live tenant data. Ghost runs persist
+        to the tenant ghost ledger when a tenant exists; the OS
+        state file itself is never rewritten by a ghost run."""
         import apex_ideas
         entries = apex_ideas.load_entries(
             str(self.tenant_dir) if self.tenant_dir.exists()
             else str(HERE))
         snap = self.osys.snapshot()
         if which == "ghost":
-            result = apex_ideas.ghost_report(snap, entries)
+            result = apex_ideas.ghost_report(
+                snap, entries, plan=plan, plans=plans)
+            if self.tenant_dir.exists():
+                import ghost_engine
+                winner = None
+                if plans is not None and result.get("ranking"):
+                    winner = result["ranking"][0]
+                result = dict(result)
+                result["ghost_run_persisted"] = \
+                    ghost_engine.append_ghost_run(
+                        self.tenant_dir, {
+                            "source": "cli_ghost",
+                            "outcome": "simulated",
+                            "plan": plan, "plans": plans,
+                            "winner": result.get("winner"),
+                            "weaknesses": (winner or result).get(
+                                "weaknesses"),
+                            "exam_candidates": (winner or result)
+                            .get("exam_candidates"),
+                            "ghost_balances": (winner or result)
+                            .get("ghost_balances"),
+                            "sparks_delta": (winner or result).get(
+                                "sparks_delta"),
+                            "ghost_source_hash": result.get(
+                                "source_hash"),
+                            "real_state_untouched_by_ghost": True,
+                        })
         elif which == "compress":
             result = apex_ideas.compression_report(
                 entries, snap.get("alerts_active"))
@@ -709,7 +969,7 @@ def _parse(argv):
                         help="plain text displays (no ANSI)")
     parser.add_argument("command", nargs="?", default="status",
                         choices=["status", "left", "central",
-                                 "right", "ticket", "update",
+                                 "right", "ticket", "ask", "update",
                                  "rollback", "functions", "export-state",
                                  "import-state",
                                  "revoke-key", "reissue-key", "rotate-key",
@@ -722,7 +982,14 @@ def _parse(argv):
                         choices=["calculate", "get_time", "get_date",
                                  "read_text_file", "scale_image",
                                  "list_files", "run_diagnostics",
-                                 "custom_function", "ghost_factory"],
+                                 "custom_function", "ghost_factory",
+                                 "exam", "lesson_press", "repair_bay",
+                                 "continuing_ed", "data_refinery",
+                                 "husk_shop", "equipment_forge",
+                                 "quest", "arena", "event_maker",
+                                 "news_press", "workshop_demos",
+                                 "morale_keeper", "engine_run",
+                                 "improvement_cycle", "phantom_brain"],
                         help="ticket type (default calculate)")
     parser.add_argument("--path", default=None,
                         help="sandbox-relative file for "
@@ -748,10 +1015,12 @@ def _parse(argv):
                              "function.run, seal_record needs "
                              "function.admin; default word_stats)")
     parser.add_argument("--text", default=None,
-                        help="input text for --tool "
-                             "custom_function word_stats "
-                             "(default: phantom apex city "
-                             "network door open; cap 2000 chars)")
+                        help="input text for --tool custom_function "
+                             "word_stats (default: phantom apex "
+                             "city network door open; cap 2000 "
+                             "chars), or the ticket words for "
+                             "--tool phantom_brain / the ask "
+                             "command")
     parser.add_argument("--holder", default="outside-caller",
                         help="key holder for revoke-key / "
                              "reissue-key")
@@ -762,7 +1031,37 @@ def _parse(argv):
     parser.add_argument("--worker", default="checker")
     parser.add_argument("--expression", default="12 * 8 + 6")
     parser.add_argument("--price", type=int, default=10)
+    parser.add_argument(
+        "--plan", default=None,
+        help="ghost plan JSON: a step list [{payer,worker,price,"
+             "tool,...}], or {\"plans\": {name: [steps]}} / "
+             "{\"plans\": [{name, plan}]} to compare plans; "
+             "for the ghost command and ticket --tool ghost_factory")
     return parser.parse_args(argv)
+
+
+def _parse_plan_arg(raw):
+    """--plan JSON -> (plan, plans, error)."""
+    if raw is None:
+        return None, None, None
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        return None, None, f"--plan is not valid JSON: {exc}"
+    if isinstance(data, list):
+        if data and all(isinstance(step, dict) for step in data):
+            return data, None, None
+        return None, None, "--plan list must be step objects"
+    if isinstance(data, dict) and "plans" in data:
+        plans = data["plans"]
+        if isinstance(plans, (dict, list)) and plans:
+            return None, plans, None
+        return None, None, "--plan plans must be a non-empty " \
+                           "object or list"
+    if isinstance(data, dict) and isinstance(data.get("plan"), list):
+        return data["plan"], None, None
+    return None, None, "--plan must be a step list or " \
+                       "{\"plans\": ...}"
 
 
 def main(argv=None):
@@ -778,12 +1077,23 @@ def main(argv=None):
               f"File left untouched. Re-run with --quarantine to "
               f"rename it aside and boot genesis.")
         return 3
+    plan, plans, plan_error = _parse_plan_arg(args.plan)
+    if plan_error:
+        print(plan_error)
+        return 2
     color = not args.no_color and sys.stdout.isatty()
     print(cli.banner())
     try:
         if args.command in ("status", "left", "central", "right"):
             cli.cmd_display(args.command, color)
             rc = 0
+        elif args.command == "ask":
+            # Free brain ticket: checker -> phantom, price 0, so
+            # balances are preserved; --text carries the words.
+            rc = cli.cmd_ticket("checker", "phantom",
+                                args.expression, 0,
+                                tool="phantom_brain",
+                                text=args.text or args.arg or "")
         elif args.command == "ticket":
             rc = cli.cmd_ticket(args.payer, args.worker,
                                 args.expression, args.price,
@@ -791,14 +1101,16 @@ def main(argv=None):
                                 output=args.output,
                                 target=args.target,
                                 scope=args.scope, text=args.text,
-                                function=args.function)
+                                function=args.function,
+                                plan=plan, plans=plans)
         elif args.command == "update":
             rc = cli.cmd_update(args.arg or "display-pack")
         elif args.command == "rollback":
             rc = cli.cmd_rollback()
         elif args.command in ("ghost", "compress", "workspace",
                               "counterfactual", "delta"):
-            rc = cli.cmd_ideas(args.command, args.arg)
+            rc = cli.cmd_ideas(args.command, args.arg,
+                               plan=plan, plans=plans)
         elif args.command == "export-state":
             rc = cli.cmd_export_state(args.arg)
         elif args.command == "import-state":

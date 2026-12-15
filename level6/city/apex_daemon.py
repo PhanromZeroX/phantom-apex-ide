@@ -248,17 +248,34 @@ class ApexDaemon:
         before = self.osys.updater.current
         host = urllib.parse.urlparse(self.bundle_url).hostname
         self.audit["boot_import_attempts"] += 1
-        try:
-            code, out = self.import_state_url(
-                {"url": self.bundle_url})
-        except Exception as exc:  # fetcher/import blew up
-            code, out = 0, {"ok": False,
-                            "reason": "boot_import_failed",
-                            "error": f"{type(exc).__name__}: {exc}"}
+        # Latest-pointer: APEX_BUNDLE_URL in a dashboard can go
+        # stale (pinned to an old generation file). If it names a
+        # .json bundle, try the sibling apex-bundle-latest.json
+        # first; signature + higher-generation guards still decide,
+        # and the configured URL remains the fallback.
+        candidates = [self.bundle_url]
+        parts = urllib.parse.urlparse(self.bundle_url)
+        if parts.path.endswith(".json") and not parts.path.endswith(
+                "apex-bundle-latest.json"):
+            latest = urllib.parse.urlunparse(parts._replace(
+                path=parts.path.rsplit("/", 1)[0]
+                + "/apex-bundle-latest.json"))
+            candidates = [latest, self.bundle_url]
+        code, out = 0, {"ok": False, "reason": "no_candidate"}
+        for candidate in candidates:
             try:
-                self._reload()  # serve whatever state file holds
-            except Exception:
-                pass  # keep prior in-memory OS
+                code, out = self.import_state_url(
+                    {"url": candidate})
+            except Exception as exc:  # fetcher/import blew up
+                code, out = 0, {"ok": False,
+                                "reason": "boot_import_failed",
+                                "error": f"{type(exc).__name__}: {exc}"}
+                try:
+                    self._reload()  # serve whatever state holds
+                except Exception:
+                    pass  # keep prior in-memory OS
+            if out.get("ok") and code == 200:
+                break
         error = out.get("error")
         if error and self.bundle_url in str(error):
             error = str(error).replace(self.bundle_url,

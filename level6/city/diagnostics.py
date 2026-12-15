@@ -29,12 +29,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MODEL_ROOT = HERE.parents[1]
 LEVEL5 = MODEL_ROOT / "level5"
-RUN48 = LEVEL5 / "runs_level5_round48"
+RUN53 = LEVEL5 / "runs_level5_round53"
 VOCAB = LEVEL5 / "subword_vocab_v2.json"
 VOCAB_MD5 = "67a72c1064590b55d7b228229126b5d9"  # the v2 vocab, verified 2026-12-03
-EXPECTED_ROUND = 48  # Round 48, promoted by Kaream 2026-12-04
-EXPECTED_STEP = 66000
-EXPECTED_LOSS = 0.9567
+EXPECTED_ROUND = 53  # Round 53, graduated brain+lock (Kaream 2026-12-06)
+EXPECTED_STEP = 136000
+EXPECTED_LOSS = 0.4018
+EXPECTED_CHECKPOINT_MD5 = "4f5da6f7bef747554903655cb601db68"
 
 sys.path.insert(0, str(LEVEL5))
 sys.path.insert(0, str(HERE))
@@ -104,7 +105,7 @@ def check_tokenizer():
 # ------------------------------------------------------------ checkpoint
 
 def _load_official_checkpoint():
-    """Weights-only safe load of the official Round 48 checkpoint.
+    """Weights-only safe load of the official Round 53 checkpoint.
 
     Returns the checkpoint dict. Raises RuntimeError with an honest
     detail when torch is not available in this runtime.
@@ -117,7 +118,7 @@ def _load_official_checkpoint():
             "under Phantom's torch environment for this check"
         )
     return torch.load(
-        str(RUN48 / "checkpoint_weights_only.pt"),
+        str(RUN53 / "checkpoint_weights_only.pt"),
         map_location="cpu",
         weights_only=True,
     )
@@ -139,7 +140,7 @@ def check_checkpoint():
     n_tensors = len(ck.get("model", {}))
     ok = step == EXPECTED_STEP and abs(loss - EXPECTED_LOSS) < 1e-3 and n_tensors > 0
     detail = (
-        f"Round 48 weights-only checkpoint loads ({n_tensors} tensors); "
+        f"Round 53 weights-only checkpoint loads ({n_tensors} tensors); "
         f"step {step} (expected {EXPECTED_STEP}); loss {loss:.4f} "
         f"(expected {EXPECTED_LOSS}); vocab md5 matches v2"
     )
@@ -210,7 +211,7 @@ def check_router():
     expected = {"n_expert": 4, "top_k": 2, "n_layer": 6, "n_embd": 256}
     ok = all(cfg.get(k) == v for k, v in expected.items())
     detail = (
-        "config-level check (no forward pass): MoE shape from the Round 48 "
+        "config-level check (no forward pass): MoE shape from the Round 53 "
         f"checkpoint config — experts {cfg.get('n_expert')} (expected 4), "
         f"top_k {cfg.get('top_k')} (expected 2), layers {cfg.get('n_layer')} "
         f"(expected 6), d {cfg.get('n_embd')} (expected 256), heads "

@@ -171,6 +171,10 @@ def state_dict(osys):
             "tool_calls": a.tool_calls, "tool_denied": a.tool_denied,
             "syscalls": a.syscalls,
             "direct_reach_refused": a.direct_reach_refused,
+            "daily_sparks_cap": a.daily_sparks_cap,
+            "budget_day": a.budget_day,
+            "budget_spent": dict(a.budget_spent),
+            "budget_refused": a.budget_refused,
         },
         "fabric": {
             "components": f.manifest(),
@@ -330,6 +334,11 @@ def load_state(osys, path):
     a.tool_denied = a_p["tool_denied"]
     a.syscalls = a_p["syscalls"]
     a.direct_reach_refused = a_p["direct_reach_refused"]
+    a.daily_sparks_cap = a_p.get("daily_sparks_cap",
+                                 a.DAILY_SPARKS_CAP)
+    a.budget_day = a_p.get("budget_day")
+    a.budget_spent = dict(a_p.get("budget_spent", {}))
+    a.budget_refused = a_p.get("budget_refused", 0)
 
     # fabric: metadata restored; entrypoint code is not persisted
     f.restore_manifest(f_p["components"])

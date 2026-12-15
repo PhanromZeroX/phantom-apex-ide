@@ -120,6 +120,8 @@ class DateWire(apex_time_wire.TimeWire):
         executions_before = self.executions
 
         def finish(result):
+            if not result.get("ok") and "routed" in events:
+                osys.aios.budget_release(payer, price)
             snap_after = osys.snapshot()
             after = counters(snap_after)
             result["before"] = before

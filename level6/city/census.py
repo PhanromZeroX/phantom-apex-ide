@@ -31,13 +31,14 @@ def _brain():
         import diagnostics
     except Exception as exc:
         return None, f"diagnostics module unavailable: {exc}"
-    checkpoint = diagnostics.RUN48 / "checkpoint_weights_only.pt"
+    checkpoint = diagnostics.RUN53 / "checkpoint_weights_only.pt"
     brain = {
         "round": diagnostics.EXPECTED_ROUND,
-        "checkpoint_dir": str(diagnostics.RUN48),
+        "checkpoint_dir": str(diagnostics.RUN53),
         "checkpoint_file_present": checkpoint.exists(),
         "expected_step": diagnostics.EXPECTED_STEP,
         "expected_loss": diagnostics.EXPECTED_LOSS,
+        "checkpoint_md5": diagnostics.EXPECTED_CHECKPOINT_MD5,
         "vocab_md5": diagnostics.VOCAB_MD5,
         "note": "expectations only — run the diagnostics suite for the "
                 "live checkpoint integrity check",

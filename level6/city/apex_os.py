@@ -309,10 +309,21 @@ class Kernel:
 class AIOS:
     """Agent OS layer: scheduler, context, paging, storage, tools."""
 
-    def __init__(self, kernel, context_slots=7, page_capacity=64):
+    DAILY_SPARKS_CAP = 40  # standing city law: cap/day/balance 300
+
+    def __init__(self, kernel, context_slots=7, page_capacity=64,
+                 daily_sparks_cap=None):
         self.kernel = kernel
         self._queue = deque()
         self.routed = 0
+        # Scheduler Sparks budget: per-payer daily spend routed
+        # through the scheduler, America/Chicago day boundary.
+        self.daily_sparks_cap = (self.DAILY_SPARKS_CAP
+                                 if daily_sparks_cap is None
+                                 else daily_sparks_cap)
+        self.budget_day = None        # "YYYY-MM-DD" CT
+        self.budget_spent = {}        # payer -> sparks routed today
+        self.budget_refused = 0
         self.context_slots = context_slots
         self._contexts = set()
         self.context_overflow_refused = 0
@@ -335,13 +346,67 @@ class AIOS:
         self._queue.append(job)
         return {"ok": True, "queued": len(self._queue)}
 
+    def _budget_rollover(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        today = datetime.now(ZoneInfo("America/Chicago")) \
+            .strftime("%Y-%m-%d")
+        if self.budget_day != today:
+            self.budget_day = today
+            self.budget_spent = {}
+        return today
+
+    def budget_status(self, payer=None):
+        self._budget_rollover()
+        out = {"day": self.budget_day, "cap": self.daily_sparks_cap,
+               "spent": dict(self.budget_spent),
+               "refused": self.budget_refused}
+        if payer is not None:
+            out["payer_spent"] = self.budget_spent.get(payer, 0)
+            out["payer_remaining"] = (self.daily_sparks_cap
+                                      - out["payer_spent"])
+        return out
+
+    def budget_release(self, payer, price):
+        """Release a budget reservation when a routed job fails /
+        refunds — only settled spend burns the daily cap."""
+        self._budget_rollover()
+        spent = self.budget_spent.get(payer, 0)
+        self.budget_spent[payer] = max(0, spent - price)
+        return {"ok": True, "payer": payer,
+                "spent": self.budget_spent[payer]}
+
     def route_next(self):
         if not self._queue:
             return {"ok": False, "reason": "queue_empty"}
+        job = self._queue[0]
+        # Budget enforcement: priced jobs (dict with payer+price)
+        # count against the payer's daily cap BEFORE routing;
+        # over-cap jobs are refused and dropped, never routed.
+        if isinstance(job, dict) and job.get("price"):
+            payer = job.get("payer") or job.get("requester") \
+                or "unknown"
+            price = job["price"]
+            self._budget_rollover()
+            spent = self.budget_spent.get(payer, 0)
+            if spent + price > self.daily_sparks_cap:
+                self._queue.popleft()
+                self.budget_refused += 1
+                self.kernel.alert(
+                    f"scheduler budget refused: {payer} price "
+                    f"{price} would pass daily cap "
+                    f"{self.daily_sparks_cap} (spent {spent})")
+                return {"ok": False, "reason": "daily_budget_cap",
+                        "payer": payer, "price": price,
+                        "spent": spent, "cap": self.daily_sparks_cap,
+                        "day": self.budget_day,
+                        "waiting": len(self._queue)}
+            self.budget_spent[payer] = spent + price
         job = self._queue.popleft()
         self.routed += 1
         return {"ok": True, "job": job, "routed_total": self.routed,
-                "waiting": len(self._queue)}
+                "waiting": len(self._queue),
+                "budget": self.budget_status()}
 
     # context windows -------------------------------------------------
     def acquire_context(self, holder):
@@ -700,6 +765,7 @@ class ApexOS:
     def _city_live(self):
         """Re-read real city files every call. Missing file = honest —."""
         live = {"citizens": [], "tools_registered": None, "jobs": None,
+                "tools": [], "districts": [], "jobs_board": [],
                 "sparks_entries": None, "sparks_balances": {},
                 "ledger_rows": None}
         try:
@@ -707,6 +773,17 @@ class ApexOS:
                                               "registry.json")))
             live["citizens"] = reg.get("citizens", {}).get("list", [])
             live["tools_registered"] = len(reg.get("tools", []))
+            # Tool/district detail for the Ghost City engine:
+            # names/status/kind + district tool lists (no keys —
+            # registry key_var names are not copied).
+            live["tools"] = [
+                {"name": t.get("name"), "status": t.get("status"),
+                 "kind": t.get("kind")}
+                for t in reg.get("tools", [])]
+            live["districts"] = [
+                {"id": d.get("id"),
+                 "tools": list(d.get("tools") or [])}
+                for d in reg.get("districts", {}).get("list", [])]
         except Exception:
             pass
         try:
@@ -723,6 +800,14 @@ class ApexOS:
             jobs = json.load(open(os.path.join(
                 self.city_dir, "districts_board.json")))["jobs"]
             live["jobs"] = len(jobs)
+            board = jobs.values() if isinstance(jobs, dict) else jobs
+            live["jobs_board"] = [
+                {"id": j.get("id"), "state": j.get("state"),
+                 "price": j.get("price"),
+                 "district": j.get("district"),
+                 "citizen": j.get("citizen"),
+                 "requester": j.get("requester")}
+                for j in board if isinstance(j, dict)]
         except Exception:
             pass
         try:
@@ -775,8 +860,10 @@ class ApexOS:
                 "storage_writes": a.storage_writes,
                 "storage_exact": a.storage_exact,
                 "tool_calls": a.tool_calls, "tool_denied": a.tool_denied,
+                "tools": dict(a._tools),
                 "syscalls": a.syscalls,
                 "direct_reach_refused": a.direct_reach_refused,
+                "budget": a.budget_status(),
             },
             "fabric": {
                 "components": {n: {"version": r["version"],

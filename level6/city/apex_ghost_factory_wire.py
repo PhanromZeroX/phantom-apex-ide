@@ -1,20 +1,29 @@
-"""Ghost City -> Factory exam-generation paid job (2026-12-13).
+"""Ghost City -> Factory exam-generation paid job (2026-12-13,
+finished 2026-12-15 as the Ghost City Engine).
 
-Kaream: "continue installs". Multi-step Ghost City plan runs on a
-COPY only; its weaknesses become Factory exam candidates; one real
-exam is cast by factory.ExamFoundry, solved by parsing its prompt
-(never by reading the foundry's answer book), and graded by the
-foundry. The whole job is a paid citizen-to-citizen ticket through
-the OS road: keys -> submit/route -> spend/tool prechecks BEFORE
-money -> escrow -> dispatch -> tool gate -> worker -> Verify
-exact -> pay/refund -> record exact.
+Kaream: finish the shelved installs. A Ghost City plan (or
+several, compared) runs on a COPY only — tools+permissions,
+escrow holds, daily Sparks budget, standing laws, components/
+generation all simulated (ghost_engine). Weaknesses come back
+structured; exam candidates {weakness, subject, source_step}
+select the Factory foundry subject that is actually cast (never
+a hardcoded arithmetic exam), solved by parsing its prompt
+(never by reading the foundry's answer book), graded by the
+foundry. After Verify passes, pressable candidates are pressed
+into inspector-gated lessons through the Factory floor lesson
+press (factory.LessonPress); unpressable shapes are skipped by
+name. Every completed ghost run is persisted to the tenant
+ledger (ghost_runs.jsonl). The whole job is a paid citizen-to-
+citizen ticket through the OS road: keys -> submit/route ->
+spend/tool prechecks BEFORE money -> escrow -> dispatch -> tool
+gate -> worker -> Verify exact -> pay/refund -> record exact.
 
-Ghost honesty: the ghost plan's balances/weaknesses are recomputed
-by the verifier from the intake snapshot+entries stored in cargo;
-real state hashes are captured before/after the ghost run inside
-the worker and must match. The only real mutation is the paid
-ticket's own settlement. No training, no checkpoints, no mutation
-of citizen brains (ghost copies jobs/Sparks/tools/laws only).
+Ghost honesty: the verifier recomputes the ghost (and any plan
+comparison) from the intake snapshot+entries stored in cargo and
+hash-checks that intake state is untouched. The only real
+mutations are the paid ticket's own settlement, the cast exam,
+pressed lessons, and the ghost-run ledger row. No training, no
+checkpoints, no mutation of citizen brains.
 """
 
 import ast
@@ -28,6 +37,7 @@ import apex_admin_wire  # noqa: E402
 import apex_hub_wire  # noqa: E402
 import apex_ideas  # noqa: E402
 import factory as factory_mod  # noqa: E402
+import ghost_engine  # noqa: E402
 import sparks  # noqa: E402
 
 LABEL_GHOST_FACTORY = "ghost_factory"
@@ -40,7 +50,7 @@ DEFAULT_PLAN = [
     {"payer": "checker", "worker": "phantom", "price": 5,
      "tool": "calculate"},
     {"payer": "phantom", "worker": "checker", "price": 5,
-     "tool": "get_time", "fail": True},
+     "tool": "calculate", "fail": True},
     {"payer": "outside-caller", "worker": "checker", "price": 999,
      "tool": "calculate"},
     {"payer": "checker", "worker": "counting_house", "price": 5,
@@ -61,6 +71,46 @@ def solve_arithmetic(prompt):
                 {"__builtins__": {}}, {})
 
 
+def solve_exam(subject, prompt):
+    """Solve any foundry subject by parsing the prompt only."""
+    prompt = prompt or ""
+    if subject == "arithmetic":
+        return solve_arithmetic(prompt)
+    if subject == "sequence":
+        m = re.fullmatch(
+            r"The sequence ([\d, ]+), \.\.\. continues by the "
+            r"same step each time\. What is the next term\? "
+            r"Answer with one integer\.", prompt)
+        if not m:
+            raise ValueError(f"unparseable sequence prompt: {prompt!r}")
+        terms = [int(x) for x in m.group(1).split(",")]
+        return terms[-1] + (terms[1] - terms[0])
+    if subject == "sorting":
+        m = re.fullmatch(
+            r"Sort these numbers from smallest to largest: "
+            r"([\d, ]+)\. Answer with a list of integers\.", prompt)
+        if not m:
+            raise ValueError(f"unparseable sorting prompt: {prompt!r}")
+        return sorted(int(x) for x in m.group(1).split(","))
+    if subject == "word_length":
+        m = re.fullmatch(
+            r"How many letters are in the string '([^']+)'\? "
+            r"Answer with one integer\.", prompt)
+        if not m:
+            raise ValueError(
+                f"unparseable word_length prompt: {prompt!r}")
+        return len(m.group(1))
+    if subject == "even_sum":
+        m = re.fullmatch(
+            r"Add up only the even numbers in this list: "
+            r"([\d, ]+)\. Answer with one integer\.", prompt)
+        if not m:
+            raise ValueError(f"unparseable even_sum prompt: {prompt!r}")
+        return sum(v for v in (int(x) for x in m.group(1).split(","))
+                   if v % 2 == 0)
+    raise ValueError(f"no prompt solver for subject {subject!r}")
+
+
 def expected_ghost(snapshot, entries, plan):
     """Verifier's independent ghost recomputation."""
     return apex_ideas.GhostCity(snapshot, entries).run_plan(plan)
@@ -78,50 +128,100 @@ class GhostFactoryWire(apex_admin_wire.AdminWire):
         self.osys.aios.register_tool(LABEL_GHOST_FACTORY, "tool.call")
 
     # ------------------------------------------------------------- work
+    def _foundry(self):
+        factory = getattr(self, "factory", None)
+        return factory.foundry if factory is not None else self.foundry
+
+    def _lesson_press(self):
+        factory = getattr(self, "factory", None)
+        if factory is not None:
+            return factory.press
+        if getattr(self, "_press", None) is None:
+            from pathlib import Path
+            self._press = factory_mod.LessonPress(
+                lesson_ledger_path=Path(self.workdir)
+                / "factory_lessons.jsonl")
+        return self._press
+
     def _worker(self, cargo):
         if cargo.get("tool") != LABEL_GHOST_FACTORY:
             return super()._worker(cargo)
         self.executions += 1
         self.last_performer = cargo.get("worker")
-        plan = cargo.get("plan") or DEFAULT_PLAN
         snap, entries = cargo["intake_snapshot"], cargo["intake_entries"]
-        hash_before = apex_ideas.state_hash(
-            {"snapshot": snap, "entries": entries})
-        ghost = apex_ideas.GhostCity(snap, entries).run_plan(plan)
-        hash_after = apex_ideas.state_hash(
-            {"snapshot": snap, "entries": entries})
+        intake = {"snapshot": snap, "entries": entries}
+        hash_before = apex_ideas.state_hash(intake)
+        city = apex_ideas.GhostCity(snap, entries)
+        comparison = None
+        if cargo.get("plans"):
+            comparison = city.compare_plans(cargo["plans"])
+            winner = comparison["ranking"][0]
+            ghost = city.run_plan(winner["plan"])
+        else:
+            ghost = city.run_plan(cargo.get("plan") or DEFAULT_PLAN)
+        hash_after = apex_ideas.state_hash(intake)
         candidates = list(ghost["exam_candidates"])
-        # One real Factory exam, cast + solved from prompt + graded.
-        task = self.foundry.cast("arithmetic")
-        if not task.get("ok"):
-            return {"ok": False, "tool": LABEL_GHOST_FACTORY,
-                    "error": task.get("error", "cast_failed")}
-        try:
-            answer = solve_arithmetic(task["prompt"])
-        except Exception as exc:
-            return {"ok": False, "tool": LABEL_GHOST_FACTORY,
-                    "error": f"solver_failed: {exc}"}
-        if cargo.get("sabotage"):
-            answer += 1
-        graded = self.foundry.grade(task["task_id"], answer)
+        # The first structured candidate selects the foundry
+        # subject actually cast. A clean plan casts no exam —
+        # honestly, instead of an unrelated hardcoded one.
+        exam = None
+        if candidates:
+            subject = candidates[0]["subject"]
+            task = self._foundry().cast(subject)
+            if not task.get("ok"):
+                return {"ok": False, "tool": LABEL_GHOST_FACTORY,
+                        "error": task.get("error", "cast_failed")}
+            try:
+                answer = solve_exam(subject, task["prompt"])
+            except Exception as exc:
+                return {"ok": False, "tool": LABEL_GHOST_FACTORY,
+                        "error": f"solver_failed: {exc}"}
+            if cargo.get("sabotage"):
+                answer = (list(reversed(answer))
+                          if isinstance(answer, list) else answer + 1)
+            graded = self._foundry().grade(task["task_id"], answer)
+            exam = {"task_id": task["task_id"],
+                    "subject": task["subject"],
+                    "selected_by": candidates[0],
+                    "prompt": task["prompt"],
+                    "fingerprint": task["fingerprint"],
+                    "answer": answer,
+                    "passed": graded.get("passed"),
+                    "grade": graded.get("grade")}
         result = {
             "ghost_steps": ghost["steps"],
             "ghost_balances": ghost["ghost_balances"],
+            "sparks_delta": ghost["sparks_delta"],
+            "sparks_delta_total": ghost["sparks_delta_total"],
+            "settled_sparks": ghost["settled_sparks"],
+            "ghost_escrow_open": ghost["ghost_escrow_open"],
+            "ghost_budget": ghost["ghost_budget"],
+            "ghost_generation": ghost["ghost_generation"],
             "weaknesses": ghost["weaknesses"],
             "exam_candidates": candidates,
-            "exam": {"task_id": task["task_id"],
-                     "subject": task["subject"],
-                     "prompt": task["prompt"],
-                     "fingerprint": task["fingerprint"],
-                     "answer": answer,
-                     "passed": graded.get("passed"),
-                     "grade": graded.get("grade")},
+            "comparison": ({"winner": comparison["winner"],
+                            "ranked_by": comparison["ranked_by"],
+                            "ranking": [{
+                                k: entry[k] for k in
+                                ("rank", "name", "weakness_count",
+                                 "sparks_delta",
+                                 "sparks_delta_total",
+                                 "settled_sparks",
+                                 "ghost_balances",
+                                 "ghost_escrow_open",
+                                 "ghost_generation")}
+                                for entry in comparison["ranking"]]}
+                           if comparison else None),
+            "exam": exam,
             "ghost_source_hash": ghost["source_hash"],
+            "intake_hash": hash_before,
             "real_state_untouched_by_ghost":
                 hash_before == hash_after,
         }
         if cargo.get("sabotage_ghost"):
-            result["exam_candidates"] = candidates + ["invented"]
+            result["exam_candidates"] = candidates + [{
+                "weakness": "invented", "subject": "arithmetic",
+                "source_step": 99}]
         return {"ok": True, "tool": LABEL_GHOST_FACTORY,
                 "result": result}
 
@@ -129,33 +229,117 @@ class GhostFactoryWire(apex_admin_wire.AdminWire):
         if not (isinstance(result, dict) and result.get("ok")):
             return (False, 0.0, "verify_failed")
         r = result.get("result") or {}
-        ghost = expected_ghost(cargo["intake_snapshot"],
-                               cargo["intake_entries"],
-                               cargo.get("plan") or DEFAULT_PLAN)
-        exam = r.get("exam") or {}
-        try:
-            answer_ok = exam.get("answer") == \
-                solve_arithmetic(exam.get("prompt"))
-        except Exception:
-            answer_ok = False
+        city = apex_ideas.GhostCity(cargo["intake_snapshot"],
+                                    cargo["intake_entries"])
+        comparison_ok = True
+        if cargo.get("plans"):
+            comparison = city.compare_plans(cargo["plans"])
+            ghost = city.run_plan(comparison["ranking"][0]["plan"])
+            shown = (r.get("comparison") or {}).get("ranking") or []
+            comparison_ok = (
+                (r.get("comparison") or {}).get("winner")
+                == comparison["winner"]
+                and [e.get("name") for e in shown]
+                == [e["name"] for e in comparison["ranking"]]
+                and [e.get("weakness_count") for e in shown]
+                == [e["weakness_count"]
+                    for e in comparison["ranking"]])
+        else:
+            ghost = city.run_plan(cargo.get("plan") or DEFAULT_PLAN)
+        intake_hash = apex_ideas.state_hash(
+            {"snapshot": cargo["intake_snapshot"],
+             "entries": cargo["intake_entries"]})
+        exam = r.get("exam")
+        candidates = ghost["exam_candidates"]
+        if candidates:
+            try:
+                answer_ok = exam.get("answer") == solve_exam(
+                    exam.get("subject"), exam.get("prompt"))
+            except Exception:
+                answer_ok = False
+            exam_ok = (isinstance(exam, dict)
+                       and exam.get("subject")
+                       == candidates[0]["subject"]
+                       and exam.get("selected_by") == candidates[0]
+                       and exam.get("passed") is True
+                       and exam.get("grade") == 1.0
+                       and answer_ok)
+        else:
+            exam_ok = exam is None
         passed = (
             r.get("ghost_steps") == ghost["steps"]
             and r.get("ghost_balances") == ghost["ghost_balances"]
+            and r.get("sparks_delta") == ghost["sparks_delta"]
+            and r.get("ghost_escrow_open")
+            == ghost["ghost_escrow_open"]
+            and r.get("ghost_budget") == ghost["ghost_budget"]
+            and r.get("ghost_generation")
+            == ghost["ghost_generation"]
             and r.get("weaknesses") == ghost["weaknesses"]
-            and r.get("exam_candidates") == ghost["exam_candidates"]
+            and r.get("exam_candidates") == candidates
+            and r.get("ghost_source_hash") == ghost["source_hash"]
+            and r.get("intake_hash") == intake_hash
             and r.get("real_state_untouched_by_ghost") is True
-            and exam.get("subject") == "arithmetic"
-            and exam.get("passed") is True
-            and exam.get("grade") == 1.0
-            and answer_ok)
+            and comparison_ok and exam_ok)
         return (passed, 1.0 if passed else 0.0,
                 None if passed else "verify_failed")
+
+    # ------------------------------------------- lessons + persistence
+    def _press_lessons(self, candidates, ticket_id):
+        """Press pressable candidates through the inspector gate.
+
+        Called only after Verify passed, so lesson_eligible rows
+        rest on verification that actually ran. Unpressable
+        shapes are skipped by name, never force-pressed.
+        """
+        rows, skipped = ghost_engine.lesson_rows_for_candidates(
+            candidates, ticket_id)
+        by_ticket = {row["ticket_id"]: row.pop("_candidate")
+                     for row in rows}
+        pressed = self._lesson_press().press_rows(rows) if rows \
+            else {"lessons": [], "rejected": []}
+        lessons = [{
+            "lesson_id": lesson["lesson_id"],
+            "source_ticket_id": lesson["source_ticket_id"],
+            "failure_code": lesson["failure_code"],
+            "fingerprint": lesson["fingerprint"],
+            "candidate": by_ticket.get(lesson["source_ticket_id"]),
+        } for lesson in pressed["lessons"]]
+        return {"lessons_pressed": lessons,
+                "lessons_rejected": pressed["rejected"],
+                "lessons_skipped": skipped}
+
+    def _persist_ghost_run(self, ticket_id, cargo, result,
+                           outcome, extra=None):
+        record = {
+            "source": "ghost_factory_ticket",
+            "ticket_id": ticket_id,
+            "outcome": outcome,
+            "plan": cargo.get("plan"),
+            "plans": cargo.get("plans"),
+            "weaknesses": result.get("weaknesses"),
+            "exam_candidates": result.get("exam_candidates"),
+            "comparison": result.get("comparison"),
+            "exam": result.get("exam"),
+            "ghost_balances": result.get("ghost_balances"),
+            "sparks_delta": result.get("sparks_delta"),
+            "ghost_escrow_open": result.get("ghost_escrow_open"),
+            "ghost_budget": result.get("ghost_budget"),
+            "ghost_generation": result.get("ghost_generation"),
+            "ghost_source_hash": result.get("ghost_source_hash"),
+            "intake_hash": result.get("intake_hash"),
+            "real_state_untouched_by_ghost":
+                result.get("real_state_untouched_by_ghost"),
+        }
+        if extra:
+            record.update(extra)
+        return ghost_engine.append_ghost_run(self.workdir, record)
 
     # ------------------------------------------------------------ route
     def route_ghost_factory_ticket(
             self, payer="checker", worker="phantom", price=10,
-            plan=None, worker_tool_key=None, sabotage=False,
-            sabotage_ghost=False):
+            plan=None, plans=None, worker_tool_key=None,
+            sabotage=False, sabotage_ghost=False):
         osys, pipe = self.osys, self.pipe
         plan = plan or [dict(s) for s in DEFAULT_PLAN]
         events = []
@@ -166,6 +350,8 @@ class GhostFactoryWire(apex_admin_wire.AdminWire):
         executions_before = self.executions
 
         def finish(result):
+            if not result.get("ok") and "routed" in events:
+                osys.aios.budget_release(payer, price)
             snap_after = osys.snapshot()
             after = counters(snap_after)
             result.update({
@@ -194,13 +380,26 @@ class GhostFactoryWire(apex_admin_wire.AdminWire):
             return finish({"ok": False, "refused_at": "registry",
                            "payer": payer, "worker": worker,
                            "known_citizens": known})
-        if not isinstance(plan, list) or not plan or \
+        if plans is not None:
+            named = plans.items() if isinstance(plans, dict) else \
+                [(e.get("name"), e.get("plan")) for e in plans
+                 if isinstance(e, dict)] \
+                if isinstance(plans, list) else []
+            named = list(named)
+            if not named or not all(
+                    isinstance(pl, list) and pl and all(
+                        isinstance(step, dict) for step in pl)
+                    for _name, pl in named):
+                return finish({"ok": False,
+                               "refused_at": "plan_guard",
+                               "payer": payer, "worker": worker})
+        elif not isinstance(plan, list) or not plan or \
                 not all(isinstance(s, dict) for s in plan):
             return finish({"ok": False, "refused_at": "plan_guard",
                            "payer": payer, "worker": worker})
 
         cargo = {"tool": LABEL_GHOST_FACTORY, "requester": payer,
-                 "worker": worker, "plan": plan,
+                 "worker": worker, "plan": plan, "plans": plans,
                  "sabotage": sabotage,
                  "sabotage_ghost": sabotage_ghost,
                  "intake_snapshot": snap_before,
@@ -291,11 +490,29 @@ class GhostFactoryWire(apex_admin_wire.AdminWire):
 
         verified = pipe.verify(ticket_id)
         if not verified["ok"]:
+            persisted = self._persist_ghost_run(
+                ticket_id, cargo,
+                (work_result.get("result") or {}),
+                outcome="verify_failed_refunded")
             return finish({"ok": False, "ticket_id": ticket_id,
+                           "ghost_run_persisted": persisted,
                            "refused_at": "verify", "step": verified,
                            "work_result": work_result,
                            "balances_held": balances_held,
                            "outcome": pipe.tickets[ticket_id]["outcome"]})
+        # Verify passed: press inspector-gated lessons from the
+        # verified candidates and persist the ghost run to the
+        # tenant ledger. Both ride in the recorded result.
+        ghost_result = work_result.get("result") or {}
+        ghost_result.update(self._press_lessons(
+            ghost_result.get("exam_candidates"), ticket_id))
+        ghost_result["ghost_run_persisted"] = \
+            self._persist_ghost_run(
+                ticket_id, cargo, ghost_result, outcome="verified",
+                extra={"lessons_pressed":
+                       ghost_result["lessons_pressed"],
+                       "lessons_skipped":
+                       ghost_result["lessons_skipped"]})
         learned = pipe.learn(ticket_id)
 
         events.append("gate_checked")

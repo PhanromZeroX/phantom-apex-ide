@@ -1,8 +1,8 @@
 """Phantom City Factory floor — Stage 2 of the hub big upgrade.
 
 Kaream's ruling (2026-12-11): the Factory runs 20 jobs in three
-categories, as equipment, never as a citizen. Stage 2 opens the
-first three Category 1 jobs on the Stage 1 ticket pipeline:
+categories, as equipment, never as a citizen. Category 1 jobs on the Stage 1 ticket pipeline (jobs 3-7
+live in factory_floor.py, finished 2026-12-15):
 
   1. Exam foundry — fresh graded executable tasks on demand.
      Tasks are parameterized templates with randomized values,
@@ -14,7 +14,7 @@ first three Category 1 jobs on the Stage 1 ticket pipeline:
      marked ``lesson_eligible`` (verification actually ran) may
      become lessons. That is the NO BAD HABITS gate, enforced
      here a second time, not trusted blindly.
-  3. Quality inspector — the gate in front of training. It
+  8. Quality inspector — the gate in front of training. It
      inspects lessons and exam tasks before either can train
      or test anyone, rejecting unverified, malformed,
      duplicate, or answer-leaking items with named reasons.
@@ -30,6 +30,8 @@ import hashlib
 import json
 import random
 import uuid
+
+import factory_floor
 from datetime import datetime
 from pathlib import Path
 
@@ -83,10 +85,13 @@ class ExamFoundry:
     used by :meth:`grade`; it is never placed in ticket cargo.
     """
 
-    def __init__(self, seed=None):
+    def __init__(self, seed=None, registry_path=None):
         self._rng = random.Random(seed)
+        self.registry_path = Path(registry_path) \
+            if registry_path else None
         self._cast_fingerprints = set()
         self._answers = {}
+        self._load_registry()
         self._templates = {
             "arithmetic": self._cast_arithmetic,
             "sequence": self._cast_sequence,
@@ -94,6 +99,36 @@ class ExamFoundry:
             "word_length": self._cast_word_length,
             "even_sum": self._cast_even_sum,
         }
+
+    # -- persistent answer/fingerprint registry ----------------
+    # Answers and cast fingerprints survive process restarts
+    # when a registry path is supplied (the tenant dir in the
+    # CLI wire), so a cast exam stays gradeable and unrepeatable
+    # across boots. No path = in-memory only, as before.
+
+    def _load_registry(self):
+        if self.registry_path is None \
+                or not self.registry_path.exists():
+            return
+        try:
+            data = json.loads(self.registry_path.read_text())
+        except (ValueError, OSError):
+            return
+        if isinstance(data, dict):
+            self._answers = dict(data.get("answers") or {})
+            self._cast_fingerprints = set(
+                data.get("fingerprints") or [])
+
+    def _save_registry(self):
+        if self.registry_path is None:
+            return
+        self.registry_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.registry_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({
+            "answers": self._answers,
+            "fingerprints": sorted(self._cast_fingerprints)},
+            sort_keys=True))
+        tmp.replace(self.registry_path)
 
     # -- templates: each returns (prompt, expected_answer) ----
 
@@ -178,10 +213,8 @@ class ExamFoundry:
                 "foundry_exhausted",
                 f"could not cast a fresh {subject} task in 100 draws")
 
-        self._cast_fingerprints.add(fingerprint)
         task_id = "exam-" + uuid.uuid4().hex[:12]
-        self._answers[task_id] = answer
-        return {
+        task = {
             "ok": True,
             "task_id": task_id,
             "subject": subject,
@@ -189,6 +222,20 @@ class ExamFoundry:
             "fingerprint": fingerprint,
             "cast_at": _now(),
         }
+        # Job 8 gates job 1: no task tests anyone uninspected.
+        inspection = QualityInspector().inspect_task(
+            task, self._cast_fingerprints)
+        if not inspection["approved"]:
+            return _refusal(
+                "task_rejected_by_inspector",
+                "quality inspector refused the cast task: "
+                + ", ".join(inspection["reasons"]),
+                reasons=inspection["reasons"])
+        task["inspection"] = inspection
+        self._cast_fingerprints.add(fingerprint)
+        self._answers[task_id] = answer
+        self._save_registry()
+        return task
 
     def grade(self, task_id, answer):
         """Grade one answer against the answer cast with the task."""
@@ -248,7 +295,7 @@ class ExamFoundry:
 
 
 # ---------------------------------------------------------------
-# 3. Quality inspector (defined before the press that uses it)
+# 8. Quality inspector (defined before the press that uses it)
 # ---------------------------------------------------------------
 
 class QualityInspector:
@@ -499,20 +546,188 @@ class LessonPress:
 # ---------------------------------------------------------------
 
 class Factory:
-    """Stage 2 assembled: foundry + press + inspector, one floor.
+    """Category 1 assembled: jobs 1, 2, 8 here, 3-7 floor.
 
-    ``register_on_pipeline`` wires the floor's labels into a
-    Stage 1 pipeline: ``exam`` (foundry-graded) and
-    ``lesson-press`` (press worker, inspector verifier — bad
-    lessons fail verification and are never paid).
+    ``tenant_dir`` puts every ledger/registry under one caller
+    directory (the CLI tenant dir) — never HERE defaults on
+    that path. ``register_on_pipeline`` wires the floor's
+    labels: ``exam`` (foundry-graded; solver registered per
+    run), ``lesson-press`` (inspector-verified), and jobs 3-7
+    as ``repair-bay`` / ``continuing-ed`` / ``data-refinery``
+    / ``husk-shop`` / ``equipment-forge``, each with a verifier
+    that recomputes or re-checks the worker's result — an
+    equipment refusal with a named status is a correct result,
+    a fabricated success is not.
     """
 
-    def __init__(self, seed=None, lesson_ledger_path=None):
-        self.foundry = ExamFoundry(seed=seed)
+    LABELS = ("exam", "lesson-press", "repair-bay",
+              "continuing-ed", "data-refinery", "husk-shop",
+              "equipment-forge")
+
+    def __init__(self, seed=None, lesson_ledger_path=None,
+                 tenant_dir=None, foundry_registry_path=None):
+        tenant = Path(tenant_dir) if tenant_dir else None
+        if tenant is not None:
+            tenant.mkdir(parents=True, exist_ok=True)
+            lesson_ledger_path = lesson_ledger_path or \
+                tenant / "factory_lessons.jsonl"
+            foundry_registry_path = foundry_registry_path or \
+                tenant / "factory_foundry_registry.json"
+        self.tenant_dir = tenant
+        self.foundry = ExamFoundry(
+            seed=seed, registry_path=foundry_registry_path)
         self.inspector = QualityInspector()
         self.press = LessonPress(
             lesson_ledger_path=lesson_ledger_path,
             inspector=self.inspector)
+        def ledger(name):
+            return tenant / name if tenant is not None else None
+        self.repair_bay = factory_floor.RepairBay(
+            ledger("repair_bay_ledger.jsonl"))
+        self.continuing_ed = factory_floor.ContinuingEd(
+            ledger("continuing_ed_ledger.jsonl"))
+        self.data_refinery = factory_floor.DataRefinery(
+            ledger("data_refinery_ledger.jsonl"))
+        self.husk_shop = factory_floor.HuskShop(
+            ledger("husk_shop_ledger.jsonl"))
+        self.equipment_forge = factory_floor.EquipmentForge(
+            ledger("equipment_forge_ledger.jsonl"))
+
+    # -- jobs 3-7 workers/verifiers ----------------------------
+
+    def _repair_worker(self, cargo):
+        return self.repair_bay.diagnose(
+            cargo.get("rows", []),
+            citizen=cargo.get("citizen"),
+            min_samples=cargo.get("min_samples", 3))
+
+    def _repair_verifier(self, result, cargo):
+        if not isinstance(result, dict) or not result.get("ok"):
+            return (False, 0.0, "verify_failed")
+        again = factory_floor.RepairBay().diagnose(
+            cargo.get("rows", []),
+            citizen=cargo.get("citizen"),
+            min_samples=cargo.get("min_samples", 3))
+        passed = (result.get("fingerprint")
+                  == again.get("fingerprint")
+                  and result.get("verified_rows")
+                  == again.get("verified_rows")
+                  and result.get("guessed") is False)
+        return (passed, 1.0 if passed else 0.0,
+                None if passed else "verify_failed")
+
+    def _continuing_ed_worker(self, cargo):
+        return self.continuing_ed.plan(
+            cargo.get("citizen", "memory-keeper"),
+            idle_seconds=cargo.get("idle_seconds", 0),
+            slices_today=cargo.get("slices_today", 0),
+            guard_blocked=cargo.get("guard_blocked", []),
+            replay_pool=cargo.get("replay_pool", []),
+            focus=cargo.get("focus"),
+            candidate_scores=cargo.get("candidate_scores"))
+
+    @staticmethod
+    def _continuing_ed_verifier(result, cargo):
+        if not isinstance(result, dict):
+            return (False, 0.0, "verify_failed")
+        if result.get("launches_training") is not False:
+            return (False, 0.0, "verify_failed")
+        if not result.get("ok"):
+            passed = bool(result.get("status"))
+        else:
+            plan = result.get("plan") or {}
+            passed = (result.get("plan_only") is True
+                      and plan.get("steps", 999)
+                      <= factory_floor.live_sleep.DOSE[
+                          "max_steps_per_slice"]
+                      and result.get("promotion") == "Kaream only")
+        return (passed, 1.0 if passed else 0.0,
+                None if passed else "verify_failed")
+
+    def _refinery_worker(self, cargo):
+        return self.data_refinery.refine(
+            cargo.get("rows", []),
+            required_fields=tuple(cargo.get(
+                "required_fields", ("prompt", "target"))),
+            identity_field=cargo.get("identity_field"),
+            kind_field=cargo.get("kind_field", "kind"),
+            text_field=cargo.get("text_field", "prompt"),
+            target_field=cargo.get("target_field", "target"))
+
+    def _refinery_verifier(self, result, cargo):
+        if not isinstance(result, dict) or not result.get("ok"):
+            return (False, 0.0, "verify_failed")
+        again = factory_floor.DataRefinery().refine(
+            cargo.get("rows", []),
+            required_fields=tuple(cargo.get(
+                "required_fields", ("prompt", "target"))),
+            identity_field=cargo.get("identity_field"),
+            kind_field=cargo.get("kind_field", "kind"),
+            text_field=cargo.get("text_field", "prompt"),
+            target_field=cargo.get("target_field", "target"))
+        passed = (result.get("dataset_md5")
+                  == again.get("dataset_md5")
+                  and result.get("kept_count")
+                  == again.get("kept_count")
+                  and result.get("dropped_count")
+                  == again.get("dropped_count"))
+        return (passed, 1.0 if passed else 0.0,
+                None if passed else "verify_failed")
+
+    def _husk_worker(self, cargo):
+        return self.husk_shop.design(
+            cargo.get("name", "amigo-husk"),
+            role=cargo.get("role", "amigo"),
+            d_model=cargo.get("d_model", 384),
+            layers=cargo.get("layers", 6),
+            heads=cargo.get("heads", 6),
+            vocab=cargo.get("vocab", 8192),
+            context=cargo.get("context", 1024))
+
+    @staticmethod
+    def _husk_verifier(result, cargo):
+        if not isinstance(result, dict):
+            return (False, 0.0, "verify_failed")
+        if not result.get("ok"):
+            passed = result.get("status") in (
+                "over_husk_cap", "malformed_spec")
+        else:
+            passed = (
+                result.get("params") == factory_floor.husk_params(
+                    result["d_model"], result["layers"],
+                    result["vocab"], result["context"])
+                and result["params"]
+                <= factory_floor.HUSK_CAP_PARAMS
+                and result.get("spec_only") is True
+                and result.get("weights") is None
+                and result.get("citizen") is False)
+        return (passed, 1.0 if passed else 0.0,
+                None if passed else "verify_failed")
+
+    def _forge_worker(self, cargo):
+        guard = cargo.get("guard")
+        if guard:
+            return self.equipment_forge.check_guard(guard)
+        return self.equipment_forge.check_all()
+
+    def _forge_verifier(self, result, cargo):
+        if not isinstance(result, dict) or not result.get("ok"):
+            return (False, 0.0, "verify_failed")
+        again = factory_floor.EquipmentForge()
+        if cargo.get("guard"):
+            expected = again.check_guard(cargo["guard"])
+            passed = (result.get("approved")
+                      == expected.get("approved")
+                      and result.get("reasons")
+                      == expected.get("reasons"))
+        else:
+            expected = again.check_all()
+            passed = (result.get("approved")
+                      == expected.get("approved")
+                      and result.get("fingerprint")
+                      == expected.get("fingerprint"))
+        return (passed, 1.0 if passed else 0.0,
+                None if passed else "verify_failed")
 
     def register_on_pipeline(self, pipeline):
         pipeline.register_verifier("exam", self.foundry.verifier)
@@ -522,5 +737,17 @@ class Factory:
                 cargo.get("rows", []))["lessons"])
         pipeline.register_verifier(
             "lesson-press", self.inspector.verifier)
-        return {"ok": True,
-                "labels": ["exam", "lesson-press"]}
+        for label, worker, verifier in (
+                ("repair-bay", self._repair_worker,
+                 self._repair_verifier),
+                ("continuing-ed", self._continuing_ed_worker,
+                 self._continuing_ed_verifier),
+                ("data-refinery", self._refinery_worker,
+                 self._refinery_verifier),
+                ("husk-shop", self._husk_worker,
+                 self._husk_verifier),
+                ("equipment-forge", self._forge_worker,
+                 self._forge_verifier)):
+            pipeline.register_worker(label, worker)
+            pipeline.register_verifier(label, verifier)
+        return {"ok": True, "labels": list(self.LABELS)}

@@ -39,11 +39,16 @@ DOSE = {"max_steps_per_slice": 50, "max_slices_per_day": 4,
 
 CITIZENS = {
     "memory-keeper": {
-        "standing": "TU9 + Form Guard + brain desk",
+        "standing": "graduated brain+tools (Kaream 2026-12-14): "
+                    "TU9/blend + Form Guard + brain desk + keeper_tools",
         "guarded_baseline": 418, "locator_baseline": 120,
-        "curriculum": ["guard-feedback", "replay", "intake-form",
-                       "census-selection", "stamp-read"],
-        "exam": "round1-420 + locator-120, guarded+unguarded"},
+        # Tool-selection baseline 0/55 (2026-12-14, never taught the
+        # [tool: name] format). Gate is absolute, not just better.
+        "tool_selection_gate": 0.90,
+        "curriculum": ["tool-selection", "guard-feedback", "replay",
+                       "intake-form", "census-selection", "stamp-read"],
+        "exam": "round1-420 + locator-120 guarded+unguarded, plus "
+                "tool-selection-220 held-out"},
     # other citizens register same shape when their exam exists
 }
 
@@ -115,16 +120,24 @@ class LiveSleep:
         rec["status"] = "sleep-planned"
         return {"ok": True, "plan": plan}
 
-    def judge_candidate(self, citizen, guarded, sins, locator):
-        """Exam gate. Pass = candidate for Kaream, not promotion."""
+    def judge_candidate(self, citizen, guarded, sins, locator,
+                        tool_selection=None):
+        """Exam gate. Pass = candidate for Kaream, not promotion.
+        tool_selection: accuracy 0..1 on held-out probes, required
+        when the citizen has a tool_selection_gate."""
         base = CITIZENS[citizen]
         passed = (guarded > base["guarded_baseline"] and sins == 0
                   and locator >= base["locator_baseline"])
+        gate = base.get("tool_selection_gate")
+        if gate is not None:
+            passed = passed and tool_selection is not None \
+                and tool_selection >= gate
         rec = self.state.setdefault(citizen, {"slices_today": 0})
         rec["slices_today"] = rec.get("slices_today", 0) + 1
         rec["status"] = "awake"
         receipt = {"citizen": citizen, "guarded": guarded, "sins": sins,
-                   "locator": locator, "exam_passed": passed,
+                   "locator": locator, "tool_selection": tool_selection,
+                   "exam_passed": passed,
                    "promoted": False,
                    "next": "Kaream promotion call" if passed
                            else "candidate discarded, standing brain stays"}
@@ -145,9 +158,16 @@ def _selftest():
     ls.state["memory-keeper"]["status"] = "sleeping"
     w = ls.ticket_arrived("memory-keeper")
     assert w["woke"] and w["partial_quarantined"]
-    assert not ls.judge_candidate("memory-keeper", 418, 0, 120)["exam_passed"]
-    assert ls.judge_candidate("memory-keeper", 419, 0, 120)["exam_passed"]
-    assert not ls.judge_candidate("memory-keeper", 420, 1, 120)["exam_passed"]
+    assert not ls.judge_candidate(
+        "memory-keeper", 418, 0, 120, tool_selection=1.0)["exam_passed"]
+    assert ls.judge_candidate(
+        "memory-keeper", 419, 0, 120, tool_selection=0.95)["exam_passed"]
+    # tool-selection gate: missing or weak picks fail the candidate
+    assert not ls.judge_candidate("memory-keeper", 419, 0, 120)["exam_passed"]
+    assert not ls.judge_candidate(
+        "memory-keeper", 419, 0, 120, tool_selection=0.50)["exam_passed"]
+    assert not ls.judge_candidate(
+        "memory-keeper", 420, 1, 120, tool_selection=1.0)["exam_passed"]
     assert all(not r.get("promoted") for r in ls.ledger)
     print("live_sleep selftest PASS")
 

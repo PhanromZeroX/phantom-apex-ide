@@ -21,3 +21,5 @@ services:
         value: level6/city/apex_state.json
       - key: APEX_DAEMON_WRITE
         value: "1"
+      - key: APEX_BUNDLE_URL
+        value: https://raw.githubusercontent.com/PhanromZeroX/phantom-apex-ide/main/apex-bundle-latest.json
